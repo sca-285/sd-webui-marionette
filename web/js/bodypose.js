@@ -46,6 +46,8 @@ import { LIBRARY } from './library.js';
 const D = THREE.MathUtils.degToRad;
 const wpos = (o, v = new THREE.Vector3()) => o.getWorldPosition(v);
 const SIDES = ['left', 'right'];
+// Component j of item i (InterleavedBufferAttribute has no getComponent in r160).
+const comp = (a, i, j) => (j === 0 ? a.getX(i) : j === 1 ? a.getY(i) : j === 2 ? a.getZ(i) : a.getW(i));
 const euler = (a) => new THREE.Quaternion().setFromEuler(new THREE.Euler(D(a[0] || 0), D(a[1] || 0), -D(a[2] || 0), 'YXZ'));
 
 function spineKeys(rig) {
@@ -132,7 +134,7 @@ function bodySamples(root, rig, inv, box, reach, rest = 'seat') {
     for (let i = 0; i < pos.count; i += 2) {
       if (si) {
         let best = 0, w = -1;
-        for (let j = 0; j < 4; j++) { const x = sw.getComponent(i, j); if (x > w) { w = x; best = si.getComponent(i, j); } }
+        for (let j = 0; j < 4; j++) { const x = comp(sw, i, j); if (x > w) { w = x; best = comp(si, i, j); } }
         if (!resting.has(bones[best])) continue;
       }
       o.getVertexPosition(i, v);

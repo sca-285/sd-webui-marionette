@@ -120,20 +120,43 @@
     return !!it;
   }
 
+  // Wait until fn() returns true (polling), at most `ms`.
+  async function until(fn, ms) {
+    for (const end = Date.now() + ms; Date.now() < end; await sleep(80)) if (fn()) return true;
+    return false;
+  }
+
   async function configureUnit(tab, unit, kind) {
     const k = CN_KINDS[kind];
     const done = [];
+    const pd = cnElement(tab, unit, 'controlnet_preprocessor_dropdown');
+    const md = cnElement(tab, unit, 'controlnet_model_dropdown');
     if (k) {
       const box = cnElement(tab, unit, 'controlnet_type_filter_radio');
       const radios = box ? [...box.querySelectorAll('input[type=radio]')] : [];
       const want = radios.find((r) => k.types.includes(norm(r.value)) || k.types.includes(norm(r.closest('label')?.textContent)));
       if (want) {
-        if (!want.checked) { want.click(); await sleep(500); }
+        if (!want.checked) {
+          // Changing the type makes the server pick that type's default
+          // preprocessor and model. Wait for that answer, or it lands after
+          // (and undoes) the "None" set below.
+          const before = [pd && dropdownValue(pd), md && dropdownValue(md)].join('|');
+          want.click();
+          await until(() => [pd && dropdownValue(pd), md && dropdownValue(md)].join('|') !== before, 4000);
+          await sleep(150);
+        }
         done.push('type ' + (want.value || want.closest('label')?.textContent.trim()));
       }
     }
-    if (await chooseDropdown(cnElement(tab, unit, 'controlnet_preprocessor_dropdown'), (t) => norm(t) === 'none')) done.push('preprocessor None');
-    const md = cnElement(tab, unit, 'controlnet_model_dropdown');
+    // Preprocessor None, checked again in case a late update reset it.
+    let none = false;
+    for (let i = 0; i < 4 && pd; i++) {
+      if (norm(dropdownValue(pd)) !== 'none') await chooseDropdown(pd, (t) => norm(t) === 'none');
+      await sleep(i ? 600 : 300);
+      if ((none = norm(dropdownValue(pd)) === 'none')) break;
+    }
+    if (none) done.push('preprocessor None');
+    else if (pd) console.warn('Marionette: could not set the ControlNet preprocessor to None on unit', unit);
     if (k && md && (!dropdownValue(md) || norm(dropdownValue(md)) === 'none')) {
       if (await chooseDropdown(md, (t) => norm(t) !== 'none' && k.models.some((w) => norm(t).includes(w)))) done.push('model ' + dropdownValue(md));
     }

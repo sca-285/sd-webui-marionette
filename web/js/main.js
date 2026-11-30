@@ -2579,10 +2579,37 @@ async function sendCapture(res, tab = followTarget()) {
 }
 
 $('capture').addEventListener('click', capture);
-$('send').addEventListener('click', async () => {
+async function captureAndSendNow() {
   const res = capture();
   if (res) await sendCapture(res);
+}
+$('send').addEventListener('click', captureAndSendNow);
+
+// Send block under the Outliner: the toolbar's Capture + Send, always in reach,
+// with the passes and units it sends to.
+const olSend = document.createElement('div');
+olSend.className = 'ol-send';
+olSend.innerHTML = '<button type="button" class="primary"></button><div class="ol-send-info"></div>';
+$('outliner').append(olSend);
+const olSendBtn = olSend.querySelector('button');
+function syncOlSend() {
+  const jobs = PASSES.filter((p) => settings.passes[p.id]?.on && settings.passes[p.id].unit >= 0);
+  olSendBtn.textContent = bridge?.sendToControlNet ? 'Send to ControlNet' : 'Download passes';
+  olSendBtn.title = bridge?.sendToControlNet ? 'Capture every enabled pass from the active camera and put it in its ControlNet unit' : 'Not running inside the WebUI: saves the passes as files';
+  olSend.querySelector('.ol-send-info').textContent = !bridge?.sendToControlNet ? 'Standalone page'
+    : jobs.length ? `${jobs.map((p) => `${p.label} → ${settings.passes[p.id].unit}`).join(' · ')} · ${followTarget()}`
+    : 'No pass has a unit (Output tab)';
+}
+olSendBtn.addEventListener('click', async () => {
+  if (!bridge?.sendToControlNet) { $('downloadAll').click(); return; }
+  olSendBtn.disabled = true;
+  olSendBtn.textContent = 'Sending…';
+  try { await captureAndSendNow(); } finally { olSendBtn.disabled = false; syncOlSend(); }
 });
+const syncOlSendSoon = debounce(syncOlSend, 150);
+$('side').addEventListener('change', syncOlSendSoon);
+$('side').addEventListener('click', syncOlSendSoon);
+syncOlSend();
 $('downloadAll').addEventListener('click', () => {
   const res = lastCapture || capture();
   if (!res) return;
@@ -2847,6 +2874,7 @@ const poseLibrary = new PoseLibrary({
   toast: (m, e) => toast(m, e),
   categories: CATEGORIES,
   builtins: () => CATALOG.map((e) => ({ id: e.id, name: e.name, tags: e.tags || [], cat: e.cat, adult: !!e.adult, badge: e.prop ? '⚔' : e.body?.support ? '▭' : '' })),
+  rigKey: () => activeChar?.root?.uuid || '',
   builtinPose(id) {
     if (!rig) return null;
     const e = catalogById.get(id);
@@ -2876,6 +2904,10 @@ const poseLibrary = new PoseLibrary({
     if (withProps && pose.props?.length) {
       const swap = { left: 'right', right: 'left', back: 'back' };
       ensureHeld(activeChar, pose.props.map((p) => ({ ...p, slot: mirror ? swap[p.slot] : p.slot })));
+    } else if (withProps && region === 'all' && heldMeshes().some((m) => m.userData.auto && m.userData.held.char === activeChar.id)) {
+      // A pose without props drops the ones an earlier library pose put in the
+      // hands (props you added yourself stay).
+      ensureHeld(activeChar, []);
     }
     if (withProps && region === 'all') {
       const sup = pose.support && mirror ? [pose.support[0], pose.support[1], [-(pose.support[2]?.[0] || 0), pose.support[2]?.[1] || 0, pose.support[2]?.[2] || 0], -(pose.support[3] || 0)] : pose.support;
@@ -2972,7 +3004,10 @@ function selectClip(value) {
     // Map each target bone's rest direction onto the source's.
     const tgtRest = rig.restDirections();
     corr = {};
-    for (const [k, d] of Object.entries(tgtRest)) if (src.restDirs[k]) corr[k] = new THREE.Quaternion().setFromUnitVectors(d, src.restDirs[k]);
+    // Limbs are already on the common T-pose (Rig.canon) in both poses.
+    for (const [k, d] of Object.entries(tgtRest)) {
+      if (src.restDirs[k] && !rig.canon[k] && !src.rig.canon?.[k]) corr[k] = new THREE.Quaternion().setFromUnitVectors(d, src.restDirs[k]);
+    }
   }
   const first = sampleClip(kind, clip, src, 0);
   anim = { kind, clip, src, facing0, hips0: before.hips, srcFacing0: first.facing, srcHips0: first.pose.hips, corr, face: before.face };

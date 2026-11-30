@@ -1,6 +1,9 @@
 // Offscreen render passes for ControlNet: OpenPose, depth, normal, edge, mask, shaded.
 import * as THREE from 'three';
 
+// Component c of item i (InterleavedBufferAttribute has no getComponent in r160).
+const comp = (a, i, c) => (c === 0 ? a.getX(i) : c === 1 ? a.getY(i) : c === 2 ? a.getZ(i) : a.getW(i));
+
 // ControlNet / controlnet_aux OpenPose palette and limb order (1-based keypoint ids).
 const BODY_COLORS = [
   [255, 0, 0], [255, 85, 0], [255, 170, 0], [255, 255, 0], [170, 255, 0], [85, 255, 0],
@@ -365,7 +368,7 @@ export class PassRenderer {
           const w = new Float32Array(si.count);
           for (let v = 0; v < si.count; v++) {
             let s = 0;
-            for (let c = 0; c < 4; c++) if (isHand[si.getComponent(v, c)]) s += sw.getComponent(v, c);
+            for (let c = 0; c < 4; c++) if (isHand[comp(si, v, c)]) s += comp(sw, v, c);
             w[v] = s;
           }
           g.setAttribute('handW', new THREE.BufferAttribute(w, 1));

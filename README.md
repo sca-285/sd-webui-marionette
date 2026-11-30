@@ -12,7 +12,7 @@ Inspired by 3D Openpose Editor. Marionette is a 3D pose editor for **Forge**, **
 - **Pose from image:** detection with DWPose/OpenPose, rebuilt in 3D from the camera's point of view.
 - **Scenes:** multiple characters and cameras, all in an Outliner. Shot composer, aspect presets (1:1 · 2:3 · 3:4 · 9:16 · 3:2 · 4:3 · 16:9) and lighting.
 - **Extras for any model:** horns and animal ears.
-- **One-click send:** fills the ControlNet units and sets the control type, preprocessor (None) and a matching model.
+- **One-click send** (right under the Outliner): fills the ControlNet units and sets the control type, preprocessor (None) and a matching model.
 
 ![Pose library](docs/pose-library.jpg)
 

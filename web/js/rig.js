@@ -1,9 +1,10 @@
 // Bone resolution, rig normalisation, pose I/O, IK and OpenPose keypoints.
 //
 // Every model is normalised on load: upright (+Y), facing +Z, ~1.72 units tall,
-// feet on the floor. Poses are stored as world-space rotation deltas from each
-// rig's own rest pose, keyed by canonical bone names, so a pose saved on one
-// model can be loaded onto another.
+// feet on the floor. Poses are stored as world-space rotation deltas from a
+// common T-pose rest (each rig's own rest, with its limbs swung onto the
+// T-pose), keyed by canonical bone names, so a pose saved on one model can be
+// loaded onto another whatever their rest poses.
 import * as THREE from 'three';
 import { facePoints, faceNormal, DEFAULT_FACE } from './face.js';
 import { buildLimits, clampJoint, jointWithin, twistAngle } from './limits.js';
@@ -289,6 +290,23 @@ export class Rig {
       this.rest[k] = { lq: b.quaternion.clone(), lp: b.position.clone(), wq: wquat(b) };
     }
     this.restHips = wpos(this.map.hips);
+    // Rest pose -> common T-pose (arms out along ±X, legs straight down), per
+    // limb bone. Poses are stored against that common rest, so one saved on
+    // the T-pose mannequin fits an A-pose model and back (see getPose).
+    this.canon = {};
+    for (const k of this.order) {
+      const side = this.sideOf(k);
+      const part = side ? k.slice(side.length) : k;
+      const want = /^(Shoulder|UpperArm|LowerArm|Hand)$/.test(part) ? _v2.set(side === 'left' ? 1 : -1, 0, 0)
+        : /^(UpperLeg|LowerLeg)$/.test(part) ? _v2.set(0, -1, 0) : null;
+      const c = want && this.childOf(k);
+      if (!c) continue;
+      const d = wpos(c).sub(wpos(this.map[k]));
+      if (d.lengthSq() < 1e-10) continue;
+      d.normalize();
+      if (d.dot(want) > 0.9995) continue; // already there (~2°): nothing to store
+      this.canon[k] = new THREE.Quaternion().setFromUnitVectors(d, want.clone());
+    }
     // Height of each foot joint above the floor in the rest pose (sole offset).
     this.restY = {};
     for (const k of ['leftFoot', 'rightFoot', 'leftToes', 'rightToes']) if (this.map[k]) this.restY[k] = wpos(this.map[k]).y;
@@ -406,9 +424,13 @@ export class Rig {
   getPose() {
     this.root.updateMatrixWorld(true);
     const bones = {};
-    for (const k of this.order) bones[k] = this.delta(k).toArray().map((v) => +v.toFixed(5));
+    for (const k of this.order) {
+      const d = this.delta(k);
+      if (this.canon[k]) d.multiply(_q2.copy(this.canon[k]).invert());
+      bones[k] = d.toArray().map((v) => +v.toFixed(5));
+    }
     const off = wpos(this.map.hips).sub(this.restHips).divideScalar(this.height);
-    return { v: 1, bones, hips: off.toArray().map((v) => +v.toFixed(5)), face: { ...this.face } };
+    return { v: 1, c: 1, bones, hips: off.toArray().map((v) => +v.toFixed(5)), face: { ...this.face } };
   }
 
   setPose(pose) {
@@ -418,7 +440,10 @@ export class Rig {
     for (const k of this.order) {
       const d = pose.bones[k];
       if (!d) continue;
-      this.setWorldQuat(this.map[k], _q1.fromArray(d).normalize().multiply(this.rest[k].wq));
+      _q1.fromArray(d).normalize();
+      // c: on the common T-pose. Older poses (no c) are against this rig's own rest.
+      if (pose.c && this.canon[k]) _q1.multiply(this.canon[k]);
+      this.setWorldQuat(this.map[k], _q1.multiply(this.rest[k].wq));
     }
     if (pose.hips) {
       const hips = this.map.hips;
@@ -436,7 +461,7 @@ export class Rig {
     const fi = this.facing().invert();
     const bones = {};
     for (const [k, a] of Object.entries(pose.bones)) bones[k] = fi.clone().multiply(_q1.fromArray(a)).toArray().map((v) => +v.toFixed(5));
-    return { v: 2, bones, hipsY: pose.hips[1], face: pose.face };
+    return { v: 2, c: 1, bones, hipsY: pose.hips[1], face: pose.face };
   }
 
   // Apply a local pose to some bones (default all). Bones are applied relative
@@ -448,7 +473,9 @@ export class Rig {
     const f = this.facing();
     const cur = this.getPose();
     const Q = (a) => new THREE.Quaternion().fromArray(a);
-    const lib = Object.fromEntries(Object.entries(lp.bones).map(([k, a]) => [k, f.clone().multiply(Q(a))]));
+    // An older pose (no c) is against this rig's own rest: bring it onto the common T-pose.
+    const canon = (k, q) => (lp.c || !this.canon[k] ? q : q.multiply(_q2.copy(this.canon[k]).invert()));
+    const lib = Object.fromEntries(Object.entries(lp.bones).map(([k, a]) => [k, canon(k, f.clone().multiply(Q(a)))]));
     const out = {};
     for (const k of this.order) {
       const p = this.parentOf?.[k];
@@ -464,7 +491,7 @@ export class Rig {
     const hips = [...cur.hips];
     if ((!only || only.has('hips')) && Number.isFinite(lp.hipsY)) hips[1] = lp.hipsY;
     const face = (!only || only.has('head')) && lp.face ? lp.face : cur.face;
-    this.setPose({ v: 1, bones: Object.fromEntries(Object.entries(out).map(([k, q]) => [k, q.toArray()])), hips, face });
+    this.setPose({ v: 1, c: 1, bones: Object.fromEntries(Object.entries(out).map(([k, q]) => [k, q.toArray()])), hips, face });
   }
 
   // Bone directions (to the child joint) in the rest pose, in character space.
@@ -506,7 +533,7 @@ export class Rig {
   mirror(mode) {
     const pose = this.getPose();
     const m = (a) => [a[0], -a[1], -a[2], a[3]];
-    const out = { v: 1, bones: { ...pose.bones }, hips: pose.hips };
+    const out = { v: 1, c: 1, bones: { ...pose.bones }, hips: pose.hips };
     for (const k of this.order) {
       const side = this.sideOf(k);
       const src = pose.bones[k];

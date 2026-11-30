@@ -16,11 +16,11 @@ const loadPrefs = () => { try { return JSON.parse(localStorage.getItem(PREFS)) |
 
 export class PoseLibrary {
   // opts: { root (element), builtins: () => [{id, name, tags, cat, adult}], categories: [[id, label]],
-  //         builtinPose(id) -> {pose, thumb}, capture() -> {pose, thumb}, applyPose(pose, region, mirror, withProps),
+  //         builtinPose(id) -> {pose, thumb}, rigKey() -> id of the active model, capture() -> {pose, thumb}, applyPose(pose, region, mirror, withProps),
   //         hands: () => [{id, name, tags}], handThumb(id), applyHand(id, sides), toast }
   constructor(opts) {
     Object.assign(this, opts);
-    this.cache = new Map(); // builtin id -> {pose, thumb}
+    this.cache = new Map(); // "builtin id|model" -> {pose, thumb}
     this.handCache = new Map();
     this.prefs = { cat: 'all', adult: false, ...loadPrefs() };
     this.root.innerHTML = `
@@ -171,9 +171,12 @@ export class PoseLibrary {
     return { el, img };
   }
 
+  // Built-in poses are worked out on the character's own model (contacts,
+  // proportions), so they are cached per model.
   builtinData(id) {
-    if (!this.cache.has(id)) this.cache.set(id, this.builtinPose(id));
-    return this.cache.get(id);
+    const key = id + '|' + (this.rigKey?.() ?? '');
+    if (!this.cache.has(key)) this.cache.set(key, this.builtinPose(id));
+    return this.cache.get(key);
   }
 
   handData(id) {

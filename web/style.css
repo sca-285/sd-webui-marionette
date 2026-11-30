@@ -96,7 +96,7 @@ button:disabled, select:disabled { opacity: .45; cursor: default; }
 button:disabled:hover { border-color: var(--border); }
 select option, select optgroup { background: var(--panel); color: var(--text); }
 input[type=file]::file-selector-button { font: inherit; color: var(--text); background: var(--input); border: 1px solid var(--border); border-radius: 6px; padding: 3px 8px; margin-right: 8px; cursor: pointer; }
-button.on { color-mix(in srgb, var(--accent) 22%, var(--input)); border-color: var(--accent); }
+button.on { background: color-mix(in srgb, var(--accent) 22%, var(--input)); border-color: var(--accent); }
 button.primary { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
 .btn input { display: none; }
 

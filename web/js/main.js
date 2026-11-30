@@ -1879,6 +1879,17 @@ $('ctrlScheme').addEventListener('change', () => {
   requestRender();
 });
 $('ctrlToggle').addEventListener('click', () => setControlsShown(!controlsShown));
+// The skeleton (OpenPose overlay) has its own toggle (Shift+H), kept in step
+// with the Output tab's checkbox.
+function setSkeletonShown(on) {
+  if ($('optOverlay').checked !== on) {
+    $('optOverlay').checked = on;
+    $('optOverlay').dispatchEvent(new Event('change'));
+  }
+}
+const syncSkelToggle = () => $('skelToggle').classList.toggle('on', $('optOverlay').checked);
+$('skelToggle').addEventListener('click', () => setSkeletonShown(!$('optOverlay').checked));
+$('optOverlay').addEventListener('change', syncSkelToggle);
 setControlsShown(settings.controlsShown !== false);
 
 function download(name, href) {
@@ -2410,6 +2421,7 @@ for (const id of OPT_IDS) {
   });
 }
 setJointLimits($('jointLimits').checked, false);
+syncSkelToggle();
 
 // Turning limits on also brings the current poses back into range (undoable).
 function setJointLimits(on, apply) {
@@ -3929,6 +3941,7 @@ window.addEventListener('keydown', (e) => {
   else if (k === 'c') capture();
   else if (k === 'k') setCropMode(!cropMode);
   else if (k === 'f') frameSelected();
+  else if (k === 'h' && e.shiftKey) setSkeletonShown(!$('optOverlay').checked);
   else if (k === 'h' && appMode === 'pose') setControlsShown(!controlsShown);
   else if (k === 'l' && appMode === 'pose') { e.preventDefault(); poseLibrary.toggle(); }
   else if (e.key === '/') { e.preventDefault(); $('findSetting').focus(); }

@@ -31,7 +31,7 @@ You can add your own models to `extensions/sd-webui-marionette/models/` or `mode
 4. Frame the shot on the **Camera** tab.
 5. Click **Capture**, then **Send**.
 
-Press `/` to search for any setting by name.
+Press `/` to search for any setting by name. `H` hides the control rings and `Shift+H` the skeleton (also the **Controls** and **Skeleton** buttons).
 
 ## Notes
 - The realistic base bodies come from Blender Studio's *Human Base Meshes* (CC0) and were auto-rigged for this extension. The stylised bodies in that pack are not included.

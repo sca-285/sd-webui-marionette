@@ -26,6 +26,88 @@
     return el;
   }
 
+  // ---- making a unit reachable.
+  // Gradio 4+ only mounts a tab's or an accordion's content once it has been
+  // shown (Gradio 6 even leaves the whole img2img tab out of the page until then),
+  // and Gradio 3/4 dropdowns don't open while hidden. So before touching a unit:
+  // show its WebUI tab, open the ControlNet accordion and pick the unit's sub-tab.
+  // Mounted content stays mounted, so the WebUI tab the user was on comes back
+  // once the bridge has been idle for a moment.
+  const shown = (el) => !!el && el.getClientRects().length > 0;
+  const label = (el) => norm(el && el.textContent).replace(/\s+/g, ' ');
+  // Tab buttons: [role=tab] (Gradio 4: .tab-nav, Gradio 6: .tab-wrapper > [role=tablist]),
+  // or the plain buttons of Gradio 3's .tab-nav.
+  const tabButtons = (scope) => (scope ? [...scope.querySelectorAll('[role=tab], .tab-nav > button, :scope.tab-nav > button')] : []);
+  const isSelected = (b) => b.getAttribute('aria-selected') === 'true' || b.classList.contains('selected');
+
+  function mainTabButton(tab) {
+    const a = app();
+    return a.querySelector(`#tab_${tab}-button`)
+      || tabButtons(a.querySelector('#tabs')).find((b) => label(b) === tab) || null;
+  }
+  function currentMainTab() {
+    const a = app();
+    const tabs = a.querySelector('#tabs');
+    const nav = tabs && (tabs.querySelector(':scope > .tab-wrapper [role=tablist], :scope > .tab-nav, :scope > div > .tab-nav, [role=tablist]'));
+    return tabButtons(nav || tabs).find(isSelected) || null;
+  }
+
+  // The main tab to go back to, kept as its id or label: Gradio 3/4 may
+  // re-create the tab buttons when the selection changes.
+  let returnTo = null;
+  let returnTimer = 0;
+  function scheduleReturn() {
+    clearTimeout(returnTimer);
+    if (!returnTo) return;
+    returnTimer = setTimeout(() => {
+      const { id, text } = returnTo;
+      returnTo = null;
+      const b = (id && app().querySelector(`[id="${id}"]`)) || tabButtons(currentMainTab()?.parentElement).find((x) => label(x) === text);
+      if (b && !isSelected(b)) b.click();
+    }, 1500);
+  }
+
+  // The ControlNet accordion of a WebUI tab: sd-webui-controlnet and Forge's
+  // built-in one both use elem_id "controlnet" (in each tab), older builds
+  // <tab>_controlnet; fall back to any accordion titled ControlNet.
+  function cnAccordion(tab) {
+    const a = app();
+    const panel = a.querySelector(`#tab_${tab}`) || a.querySelector(`#${tab}_script_container`);
+    if (!panel) return null;
+    const direct = panel.querySelector('#controlnet') || a.querySelector(`#${tab}_controlnet`);
+    if (direct) return direct;
+    const head = [...panel.querySelectorAll('.label-wrap')].find((w) => /controlnet/.test(label(w)));
+    return head ? head.parentElement : null;
+  }
+
+  async function ensureUnit(tab, unit) {
+    const ready = () => shown(cnElement(tab, unit, 'input_image'));
+    if (ready()) return true;
+    const btn = mainTabButton(tab);
+    if (btn && !isSelected(btn)) {
+      const cur = currentMainTab();
+      if (!returnTo && cur && cur !== btn) returnTo = { id: cur.id, text: label(cur) };
+      btn.click();
+      await until(() => shown(app().querySelector(`#tab_${tab}`)) && !!cnAccordion(tab), 3000);
+      if (ready()) return true;
+    }
+    const acc = cnAccordion(tab);
+    const wrap = acc && acc.querySelector('.label-wrap');
+    if (wrap && !wrap.classList.contains('open')) {
+      wrap.click();
+      await until(() => !!acc.querySelector('[role=tab], .tab-nav > button') || ready(), 3000);
+      if (ready()) return true;
+    }
+    if (acc) {
+      const want = tabButtons(acc).find((b) => new RegExp(`\\bunit\\s*${unit}\\b`).test(label(b)))
+        || tabButtons(acc)[unit];
+      if (want && !isSelected(want)) want.click();
+    }
+    await until(ready, 3000);
+    await sleep(100);
+    return ready() || !!cnElement(tab, unit, 'input_image');
+  }
+
   // Control weight of a unit (number box next to the weight slider). Best effort:
   // sd-webui-controlnet and Forge's built-in ControlNet share these element ids.
   function setUnitWeight(tab, unit, value) {
@@ -44,6 +126,7 @@
   }
 
   async function sendToControlNet(tab, unit, dataURL, filename) {
+    try { await ensureUnit(tab, unit); } finally { scheduleReturn(); }
     const root = cnElement(tab, unit, 'input_image');
     if (!root) return { ok: false, msg: `ControlNet unit ${unit} not found in ${tab} (is ControlNet enabled, with enough units?)` };
     const blob = await (await fetch(dataURL)).blob();
@@ -107,9 +190,15 @@
     input.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
     input.click();
     await sleep(180);
+    // Gradio 3/4: ul.options; Gradio 6: ul.option-list (id in aria-controls).
+    // Option text carries the ✓ mark, so prefer aria-label / data-value.
     let items = [...root.querySelectorAll('ul.options li, [role="option"]')];
-    if (!items.length) items = [...app().querySelectorAll('ul.options li')];
-    const it = items.find((li) => pick(li.getAttribute('data-value') ?? li.textContent) || pick(li.textContent));
+    const listId = input.getAttribute('aria-controls');
+    const list = listId && app().querySelector(`[id="${listId}"]`);
+    if (!items.length && list) items = [...list.querySelectorAll('li, [role="option"]')];
+    if (!items.length) items = [...app().querySelectorAll('ul.options li, ul.option-list li')];
+    const optText = (li) => li.getAttribute('aria-label') ?? li.getAttribute('data-value') ?? li.textContent.replace('✓', '');
+    const it = items.find((li) => pick(optText(li)) || pick(li.textContent.replace('✓', '')));
     if (it) {
       it.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
       it.dispatchEvent(new MouseEvent('click', { bubbles: true }));
@@ -129,6 +218,8 @@
   async function configureUnit(tab, unit, kind) {
     const k = CN_KINDS[kind];
     const done = [];
+    clearTimeout(returnTimer);
+    await ensureUnit(tab, unit);
     const pd = cnElement(tab, unit, 'controlnet_preprocessor_dropdown');
     const md = cnElement(tab, unit, 'controlnet_model_dropdown');
     if (k) {

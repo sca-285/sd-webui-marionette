@@ -5,7 +5,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { FBXLoader } from 'three/addons/loaders/FBXLoader.js';
 import { VRMLoaderPlugin, VRMUtils } from '@pixiv/three-vrm';
-import { buildMannequin } from './mannequin.js';
+import { buildMannequin, loadBodyAsset } from './mannequin.js';
 import { serverUrl } from './base.js';
 import { buildAttachments } from './attachments.js';
 import { Rig, resolveGeneric, resolveVRM } from './rig.js';
@@ -30,6 +30,7 @@ export class Character {
     this.mapping = null;
     this.visible = true;
     this.locked = false;
+    this.cast = ''; // Marionette Cast prompt (regional prompt + LoRAs)
   }
 
   setVisible(v) {
@@ -42,6 +43,7 @@ export class Character {
 export async function buildModel(spec) {
   let obj, mapping, url = spec.url, clips = [];
   if (spec.kind === 'mannequin') {
+    if (spec.opts?.detail !== 'simple') await loadBodyAsset();
     const m = buildMannequin(spec.opts);
     obj = m.root;
     mapping = m.mapping;

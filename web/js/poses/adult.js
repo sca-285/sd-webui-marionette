@@ -182,7 +182,7 @@ export const ADULT = applyTouch([
   { name: 'Sitting · legs apart, leaning back', tags: [...F, 'sitting', 'explicit'], body: {
     hips: [-25, 0, 0], spine: [-8, 0, 0], head: [10, 0, 0], legsIn: 'world', armsIn: 'world',
     arms: { leftUpperArm: [0.3, -0.75, -0.6], leftLowerArm: [0.1, -0.8, -0.55], rightUpperArm: [-0.3, -0.75, -0.6], rightLowerArm: [-0.1, -0.8, -0.55] },
-    legs: { leftUpperLeg: [0.6, 0.15, 0.8], leftLowerLeg: [0.25, -0.9, 0.35], rightUpperLeg: [-0.6, 0.15, 0.8], rightLowerLeg: [-0.25, -0.9, 0.35] },
+    legs: { leftUpperLeg: [0.5, 0.55, 0.65], leftLowerLeg: [0.2, -0.6, 0.75], rightUpperLeg: [-0.5, 0.55, 0.65], rightLowerLeg: [-0.2, -0.6, 0.75] },
     hands: { left: 'Open flat', right: 'Open flat' }, feet: 'free' } },
   { name: 'Squatting · knees apart', tags: [...F, 'squat', 'explicit'], body: {
     hips: [10, 0, 0], spine: [5, 0, 0], head: [-5, 0, 0],
@@ -224,7 +224,7 @@ export const ADULT = applyTouch([
   { name: 'Sitting · legs spread, leaning back (male)', tags: [...M, 'sitting', 'explicit'], body: {
     hips: [-30, 0, 0], spine: [-5, 0, 0], head: [12, 0, 0], legsIn: 'world', armsIn: 'world',
     arms: { leftUpperArm: [0.35, -0.7, -0.6], leftLowerArm: [0.1, -0.85, -0.5], rightUpperArm: [-0.35, -0.7, -0.6], rightLowerArm: [-0.1, -0.85, -0.5] },
-    legs: { leftUpperLeg: [0.55, 0.1, 0.8], leftLowerLeg: [0.2, -0.9, 0.4], rightUpperLeg: [-0.6, 0.05, 0.8], rightLowerLeg: [-0.05, -0.75, 0.65] },
+    legs: { leftUpperLeg: [0.5, 0.55, 0.65], leftLowerLeg: [0.2, -0.6, 0.75], rightUpperLeg: [-0.55, 0.45, 0.7], rightLowerLeg: [-0.05, -0.55, 0.85] },
     hands: { left: 'Open flat', right: 'Open flat' }, feet: 'free' } },
   { name: 'On all fours (male)', tags: [...M, 'all fours', 'explicit'], body: {
     hips: [85, 0, 0], spine: [-15, 0, 0], neck: [-25, 0, 0], head: [-20, 0, 0], armsIn: 'world', legsIn: 'world',
@@ -251,8 +251,8 @@ export const ADULT = applyTouch([
   { name: 'Reclining on a sofa', tags: [...F, 'sofa', 'boudoir'], body: {
     hips: [-35, 0, 0], spine: [5, 0, 0], head: [15, 15, 0],
     arms: { leftUpperArm: [0.85, 0.45, 0.1], leftLowerArm: [-0.5, 0.85, 0.1], rightUpperArm: [-0.3, -0.9, 0.3], rightLowerArm: [0.4, -0.3, 0.85] },
-    legs: { leftUpperLeg: [0.05, -0.6, 0.8], leftLowerLeg: [0, -1, -0.15], rightUpperLeg: [-0.05, -1, 0.1], rightLowerLeg: [0, -1, 0] },
-    hands: { left: soft, right: soft }, feet: 'free', ground: 0.55, support: ['Furniture', 'Sofa', [0, 0, 0.02], 0] } },
+    legs: { leftUpperLeg: [0.12, 0.1, 1], leftLowerLeg: [0.04, -1, 0.15], rightUpperLeg: [-0.1, 0, 1], rightLowerLeg: [-0.06, -1, 0.05] },
+    hands: { left: soft, right: soft }, feet: 'free', support: ['Furniture', 'Sofa', [0, 0, 0.02], 0] } },
   { name: 'Lying on a bed · arms up', tags: [...F, 'bed', 'boudoir'], body: {
     hips: [-90, 0, 5], spine: [-6, 0, 0], head: [0, 20, 0],
     arms: { leftUpperArm: [0.35, 0.9, 0.1], leftLowerArm: [-0.4, 0.9, 0.1], rightUpperArm: [-0.4, 0.9, 0.05], rightLowerArm: [0.45, 0.85, 0.1] },
@@ -394,7 +394,7 @@ export const ADULT = applyTouch([
     const sfH = [-28, 0, 0];
     out.push({ name: 'Fingering · sitting on the floor', tags: [...FX, 'sitting', 'masturbation', 'fingering'], body: {
       hips: sfH, spine: [-6, 0, 0], neck: [-6, 0, 0], head: [-15, 10, 0], legsIn: 'world',
-      legs: { leftUpperLeg: [0.6, 0.15, 0.8], leftLowerLeg: [0.25, -0.9, 0.35], rightUpperLeg: [-0.6, 0.15, 0.8], rightLowerLeg: [-0.25, -0.9, 0.35] },
+      legs: { leftUpperLeg: [0.5, 0.55, 0.65], leftLowerLeg: [0.2, -0.6, 0.75], rightUpperLeg: [-0.5, 0.55, 0.65], rightLowerLeg: [-0.2, -0.6, 0.75] },
       arms: { leftUpperArm: [0.3, -0.75, -0.6], leftLowerArm: [0.1, -0.8, -0.55] }, armsIn: 'world',
       ik: { rightHand: hand('hips', pel(sfH, CROTCH), [-1, 0.2, 0.2]) },
       wrist: { right: [15, 0] },

@@ -19,6 +19,8 @@ from modules import paths, script_callbacks, scripts
 
 EXT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WEB_DIR = os.path.join(EXT_DIR, "web")
+if EXT_DIR not in sys.path:
+    sys.path.append(EXT_DIR)
 
 
 class _FreshStatic(StaticFiles):
@@ -262,8 +264,24 @@ class RiggedPoseScript(scripts.Script):
                 elem_id=f"rigged_pose_state_{tab}",
                 elem_classes=["rigged-pose-hidden"],
             )
+        with gr.Accordion("Marionette Cast", open=False, elem_id=f"marionette_cast_{tab}"):
+            gr.Markdown(
+                "Each character's **Cast prompt** (Marionette, Model tab) acts only on that figure, "
+                "LoRAs included (`<lora:name:0.8>`). Masks come from the figures as seen by the shot camera. "
+                "The main prompt is the scene: it leads every character and fills the background."
+            )
+            with gr.Row():
+                cast_on = gr.Checkbox(label="Enable", value=True, elem_id=f"marionette_cast_on_{tab}")
+                cast_common = gr.Checkbox(label="Main prompt leads each character's prompt", value=True)
+            with gr.Row():
+                cast_until = gr.Slider(0.3, 1.0, value=0.75, step=0.05, label="Characters apart until (share of steps)")
+                cast_final_lora = gr.Slider(0.0, 1.0, value=0.35, step=0.05, label="Character LoRAs at the last step")
+                cast_final_prompt = gr.Slider(0.0, 1.0, value=0.0, step=0.05, label="Character prompts at the last step")
+            with gr.Row():
+                cast_feather = gr.Slider(0, 32, value=6, step=1, label="Mask feather (px)")
+                cast_grow = gr.Slider(0, 24, value=4, step=1, label="Mask grow (px)")
         self.infotext_fields = []
-        return [auto_tags, state]
+        return [auto_tags, state, cast_on, cast_common, cast_until, cast_final_lora, cast_final_prompt, cast_feather, cast_grow]
 
     @staticmethod
     def _tags(state):
@@ -288,7 +306,134 @@ class RiggedPoseScript(scripts.Script):
             p.hr_prompt = self._append(p.hr_prompt, tags)
         p.extra_generation_params["Marionette shot"] = tags
 
+    # ------------------------------------------------------------ Marionette Cast
+    @staticmethod
+    def _cast_args(args):
+        keys = ("on", "common", "until", "final_lora", "final_prompt", "feather", "grow")
+        defaults = (True, True, 0.75, 0.35, 0.0, 6, 4)
+        return dict(zip(keys, list(args[: len(keys)]) + list(defaults[len(args):])))
+
+    def _cast_plan(self, p, state, args):
+        a = self._cast_args(args)
+        if not a["on"]:
+            return None
+        try:
+            cast = json.loads(state or "{}").get("cast") or {}
+        except (ValueError, AttributeError):
+            return None
+        chars = [c for c in cast.get("characters") or [] if (c.get("prompt") or "").strip()]
+        if not chars or not cast.get("regions"):
+            return None
+        return {"args": a, "characters": chars, "regions": cast["regions"], "cache": {}}
+
+    def postprocess_batch(self, p, *args, **kwargs):
+        self._cast_stop(p)
+
+    def postprocess(self, p, processed, *args):
+        self._cast_stop(p)
+
+    @staticmethod
+    def _cast_stop(p=None):
+        """Remove the hooks of this image (or of every cast left over by an
+        interrupted generation, when p is None)."""
+        plan = getattr(p, "_marionette_cast", None) if p is not None else None
+        for cast in ([plan["active"]] if plan and plan.get("active") else list(_ACTIVE)):
+            cast.remove()
+            cast.latent_hw = None
+            _ACTIVE.discard(cast)
+        if plan:
+            plan["active"] = None
+
+    def process_before_every_sampling(self, p, *args, **kwargs):
+        plan = getattr(p, "_marionette_cast", None)
+        if not plan:
+            return
+        try:
+            self._cast_start(p, plan, kwargs.get("x"))
+        except Exception as e:
+            import traceback
+            traceback.print_exc()
+            print(f"[Marionette Cast] disabled for this image: {e}")
+            self._cast_stop(p)
+
+    def _cast_start(self, p, plan, x):
+        from lib_marionette_cast import host
+        from lib_marionette_cast.regional import Cast, Region, masks_from_regions
+        from PIL import Image
+
+        self._cast_stop(p)
+        a = plan["args"]
+        H, W = (x.shape[-2], x.shape[-1]) if x is not None else (p.height // 8, p.width // 8)
+        unet = p.sd_model.forge_objects.unet
+        cache = plan["cache"]
+        if "img" not in cache:
+            data = plan["regions"].split(",", 1)[-1]
+            cache["img"] = Image.open(io.BytesIO(base64.b64decode(data))).convert("RGB")
+        img = cache["img"]
+        scale = img.width / max(1, W * 8)
+        masks = masks_from_regions(img, [c.get("color") or [255, 255, 255] for c in plan["characters"]], (W, H),
+                                   feather=float(a["feather"]) * scale, grow=int(round(float(a["grow"]) * scale)))
+        prompt = (getattr(p, "prompts", None) or [p.prompt])[0]
+        main, _ = host.split_prompt(prompt)
+        modules = host.unet_modules(unet)
+        regions = []
+        for c, m in zip(plan["characters"], masks):
+            if float(m.max()) <= 0:
+                print(f"[Marionette Cast] {c.get('name')}: not visible in the shot, skipped")
+                continue
+            text, loras = host.split_prompt(c["prompt"])
+            files = []
+            for name, te, un in loras:
+                path = host.find_lora(name)
+                if path is None:
+                    print(f"[Marionette Cast] {c.get('name')}: LoRA '{name}' not found")
+                    continue
+                files.append((path, te, un))
+            full = f"{main.strip().rstrip(',')}, {text.strip()}" if a["common"] and main.strip() else text
+            key = ("ctx", full, tuple((f, te) for f, te, _ in files))
+            if key not in cache:
+                cache[key] = host.encode(p, full, [(f, te) for f, te, _ in files])
+            deltas = {}
+            for path, te, un in files:
+                dk = ("lora", path, un, id(unet.model))
+                if dk not in cache:
+                    cache[dk] = host.lora_deltas(unet, host.read_lora(path), un, modules)
+                for name, d in cache[dk].items():
+                    if name in deltas:  # two LoRAs on one layer: add them
+                        prev = deltas[name]
+                        deltas[name] = _Sum(prev, d)
+                    else:
+                        deltas[name] = d
+            regions.append(Region(c.get("name") or "character", m, cache[key], deltas))
+        if not regions:
+            return
+        cast = Cast(regions, until=float(a["until"]), final_prompt=float(a["final_prompt"]),
+                    final_lora=float(a["final_lora"]), progress=host.progress)
+        cast.latent_hw = (H, W)
+        unet = unet.clone()
+        unet.set_model_attn2_patch(cast.attn2_patch)
+        unet.set_model_attn2_output_patch(cast.attn2_output_patch)
+        p.sd_model.forge_objects.unet = unet
+        hooked = cast.install(modules)
+        plan["active"] = cast
+        _ACTIVE.add(cast)
+        print(f"[Marionette Cast] {len(regions)} characters, {hooked} LoRA layers, latent {W}x{H}")
+
     def process(self, p, auto_tags=False, state="{}", *args):
+        self._cast_stop()  # hooks an interrupted generation may have left
+        plan = self._cast_plan(p, state, args)
+        p._marionette_cast = plan
+        if plan:
+            a = plan["args"]
+            p.extra_generation_params["Marionette Cast"] = (
+                f"until {a['until']}, final LoRA {a['final_lora']}, final prompt {a['final_prompt']}, "
+                f"feather {a['feather']}, grow {a['grow']}, common {int(bool(a['common']))}"
+            )
+            p.extra_generation_params["Marionette Cast prompts"] = " | ".join(
+                f"{c.get('name')}: {c['prompt'].strip()}" for c in plan["characters"])
+        self._process_tags(p, auto_tags, state)
+
+    def _process_tags(self, p, auto_tags=False, state="{}"):
         # Safety net for forks where prompts were expanded before before_process.
         tags = self._tags(state)
         if not auto_tags or not tags or not getattr(p, "all_prompts", None):
@@ -296,3 +441,16 @@ class RiggedPoseScript(scripts.Script):
         p.all_prompts = [self._append(x, tags) for x in p.all_prompts]
         if getattr(p, "all_hr_prompts", None):
             p.all_hr_prompts = [self._append(x, tags) for x in p.all_hr_prompts]
+
+
+_ACTIVE = set()  # casts with hooks on the UNet right now
+
+
+class _Sum:
+    """Two LoRAs on the same layer."""
+
+    def __init__(self, a, b):
+        self.a, self.b = a, b
+
+    def __call__(self, module, x):
+        return self.a(module, x) + self.b(module, x)

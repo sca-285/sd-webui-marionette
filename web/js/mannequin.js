@@ -6,17 +6,18 @@
 // wings and tail are rigid parts on their own bones.
 // Faces +Z, character's left is +X, ~1.72 units tall, rest pose is a T-pose.
 import * as THREE from 'three';
+import { loadBodyAsset, bodyAsset, shapeBody, bodyGeometry, meshSurface, frontDepth } from './bodymesh.js';
 import { ell, cone, carve, primDist, fieldFromPrims, fieldFromFn, meshField, surfacePoint, sdEllipsoid, sdBox, smin, fastSDF, refineToSurface } from './sdf.js';
 
 export const BODY_SLIDERS = [
-  ['shoulders', 'Shoulders'], ['pecs', 'Chest muscle'], ['breasts', 'Breasts'], ['waist', 'Waist'],
+  ['male', 'Masculine'], ['shoulders', 'Shoulders'], ['pecs', 'Chest muscle'], ['breasts', 'Breasts'], ['waist', 'Waist'],
   ['hips', 'Hips'], ['butt', 'Butt'], ['thighs', 'Thighs'], ['muscle', 'Muscle'], ['belly', 'Belly'],
 ];
 
 export const BODY_PRESETS = {
-  Female: { shoulders: 0.25, pecs: 0, breasts: 0.5, waist: 0.2, hips: 0.75, butt: 0.6, thighs: 0.6, muscle: 0.15, belly: 0.15 },
-  Male: { shoulders: 0.8, pecs: 0.5, breasts: 0, waist: 0.55, hips: 0.25, butt: 0.35, thighs: 0.45, muscle: 0.55, belly: 0.2 },
-  Neutral: { shoulders: 0.5, pecs: 0.15, breasts: 0, waist: 0.45, hips: 0.45, butt: 0.4, thighs: 0.45, muscle: 0.3, belly: 0.2 },
+  Female: { male: 0, shoulders: 0.25, pecs: 0, breasts: 0.5, waist: 0.2, hips: 0.75, butt: 0.6, thighs: 0.6, muscle: 0.15, belly: 0.15 },
+  Male: { male: 1, shoulders: 0.8, pecs: 0.5, breasts: 0, waist: 0.55, hips: 0.25, butt: 0.35, thighs: 0.45, muscle: 0.55, belly: 0.2 },
+  Neutral: { male: 0.5, shoulders: 0.5, pecs: 0.15, breasts: 0, waist: 0.45, hips: 0.45, butt: 0.4, thighs: 0.45, muscle: 0.3, belly: 0.2 },
 };
 
 // [value, label] grouped for the UI. Every style works on any body.
@@ -59,11 +60,32 @@ function taperedCapsule(r1, r2, len, seg = 14, rings = 6) {
   return new THREE.LatheGeometry(pts, seg);
 }
 
-export function buildMannequin(opts = {}) {
+export { loadBodyAsset };
+
+// Body options with defaults. Bodies saved before the Masculine slider get the
+// sex of the preset their sliders are closest to.
+export function bodyOptions(opts = {}) {
   const o = { ...DEFAULT_BODY, ...opts };
+  if (opts.male === undefined && Object.keys(opts).some((k) => k in BODY_PRESETS.Neutral)) {
+    let best = Infinity;
+    for (const p of Object.values(BODY_PRESETS)) {
+      const d = BODY_SLIDERS.reduce((a, [k]) => (k === 'male' ? a : a + (o[k] - p[k]) ** 2), 0);
+      if (d < best) { best = d; o.male = p.male; }
+    }
+  }
+  return o;
+}
+
+// The sculpted body needs its asset loaded (loadBodyAsset); without it the
+// smooth SDF body is built instead.
+export function buildMannequin(opts = {}) {
+  const o = bodyOptions(opts);
   const detail = DETAIL_LEVELS.includes(o.detail) ? o.detail : 'standard';
-  const HI = detail === 'high', LO = detail === 'simple';
-  const Q = HI ? { lathe: 28, rings: 10, sph: [36, 24], hair: 0.005 } : { lathe: 14, rings: 6, sph: [20, 14], hair: 0.0075 };
+  const LO = detail === 'simple';
+  const asset = LO ? null : bodyAsset();
+  const MESH = !!asset;
+  const HI = detail === 'high' && !MESH;
+  const Q = detail === 'high' ? { lathe: 28, rings: 10, sph: [36, 24], hair: 0.005 } : { lathe: 14, rings: 6, sph: [20, 14], hair: 0.0075 };
   const root = new THREE.Group();
   root.name = 'Mannequin';
   const b = {};
@@ -142,6 +164,28 @@ export function buildMannequin(opts = {}) {
     mk('ponytailTip', 'ponytail2', 0, -0.12, 0.01);
   }
   update();
+
+  // Sculpted body: joints move to where the shaped mesh has them; extra arms
+  // are copies of the first pair, lower down the ribcage. Bones the mesh has no
+  // joint for (wings, tail, hair) keep their place relative to their parent.
+  let shape = null;
+  const extraOffset = (n) => new THREE.Vector3(0, -0.115 * (n - 1), -0.012);
+  const extraName = (name, n) => (/(Shoulder|UpperArm|LowerArm|Hand)$/.test(name) ? name + n : name + '_' + n);
+  if (MESH) {
+    shape = shapeBody(o, BODY_PRESETS);
+    const target = {};
+    for (const [k, p] of Object.entries(shape.joints)) {
+      target[k] = p;
+      if (/^(left|right)/.test(k) && !/Leg|Foot|Toes/.test(k)) for (let n = 2; n <= pairs; n++) target[extraName(k, n)] = p.clone().add(extraOffset(n));
+    }
+    root.traverse((bone) => {
+      if (!bone.isBone || !target[bone.name]) return;
+      bone.parent.updateMatrixWorld(true);
+      bone.position.copy(bone.parent.worldToLocal(target[bone.name].clone()));
+      bone.updateMatrixWorld(true);
+    });
+    update();
+  }
 
   // ---------------------------------------------------------------- materials
   const skinMat = new THREE.MeshStandardMaterial({ color: 0xc9c3b8, roughness: 0.6 });
@@ -248,6 +292,7 @@ export function buildMannequin(opts = {}) {
   subs.push({ c: [0, 1.0, 0.085 + 0.047 * be], r: 0.008 });
 
   const bodySDF = fastSDF(prims, subs);
+  let meshGeo = null;
   if (LO) {
     // Rigid segments, one per primitive, like a wooden artist's mannequin.
     for (const p of prims) {
@@ -255,6 +300,16 @@ export function buildMannequin(opts = {}) {
       if (p.t === 'ell') blob(p.bone, p.c, p.r, skinMat);
       else seg(p.bone, p.a, p.b, p.ra, skinMat, p.rb);
     }
+  } else if (MESH) {
+    const extraArms = [];
+    for (let n = 2; n <= pairs; n++) extraArms.push({ offset: extraOffset(n), rename: (name) => extraName(name, n) });
+    const { geo, bones } = bodyGeometry(shape.pos, extraArms);
+    meshGeo = geo;
+    const body = new THREE.SkinnedMesh(geo, skinMat);
+    body.name = 'body';
+    root.add(body);
+    update();
+    body.bind(new THREE.Skeleton(bones.map((n) => b[n])));
   } else {
     const bodyGeo = meshField(fieldFromPrims(prims, subs, HI ? 0.0062 : 0.0105));
     if (HI) refineToSurface(bodyGeo, bodySDF);
@@ -269,9 +324,19 @@ export function buildMannequin(opts = {}) {
     for (const s of [1, -1]) blob('head', [s * 0.033, 1.618, 0.0815], [0.0118, 0.0118, 0.0118], darkMat); // eyes
   }
 
+  // Points on the skin (rest pose) and landmarks for nipples and genitals.
+  const meshSurf = MESH ? meshSurface(meshGeo) : null;
+  const surfAt = (p, d) => (MESH ? meshSurf(p, d).point : surfacePoint(bodySDF, p, d));
+  let crotch = 0;
+  if (MESH) {
+    crotch = meshSurf([0, 0.6, 0], [0, -1, 0]).point.y;
+  }
+  // Heights tuned on the SDF body, moved onto the sculpted one by its crotch.
+  const gy = (y) => (MESH ? y - 0.842 + crotch : y);
+
   // ---------------------------------------------------------------- hands
   for (const [side, s] of [['left', 1], ['right', -1]]) {
-    for (let n = 1; n <= pairs; n++) {
+    for (let n = 1; n <= pairs && !MESH; n++) {
       const hand = armName(side, 'Hand', n);
       if (HI) {
         // Sculpted palm: heel, centre and thumb mound blended, refined to the surface.
@@ -301,7 +366,24 @@ export function buildMannequin(opts = {}) {
   }
 
   // ---------------------------------------------------------------- chest details
-  if (o.nipples) {
+  if (o.nipples && MESH) {
+    // On the apex of each breast: the frontmost skin around where the base
+    // mesh has its breasts (a little below the upper chest joint).
+    const P = shape.pos, cy = shape.joints.chest.y;
+    for (const s of [1, -1]) {
+      let best = -1, bz = -1;
+      for (let i = 0; i < P.length / 3; i++) {
+        const x = P[i * 3] * s, y = P[i * 3 + 1], z = P[i * 3 + 2];
+        if (x > 0.05 && x < 0.135 && y > cy - 0.1 && y < cy + 0.03 && z > bz) { bz = z; best = i; }
+      }
+      const hit = meshSurf([P[best * 3], P[best * 3 + 1] - 0.004 * br, 0], [0, 0, 1]);
+      const p = hit.point, n = hit.normal;
+      const ar = 0.011 + 0.008 * br, nr = 0.0038 + 0.0015 * br;
+      const areola = blob('chest', p.clone().addScaledVector(n, -0.0028), [ar, ar, 0.004], darkMat);
+      const nip = blob('chest', p.clone().addScaledVector(n, 0.001), [nr, nr, nr], darkMat);
+      for (const m of [areola, nip]) m.quaternion.premultiply(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), n));
+    }
+  } else if (o.nipples) {
     for (const s of [1, -1]) {
       const c = br > 0.02 ? breastC(s) : [0, 1.265, 0];
       c[0] = nippleX(s);
@@ -322,11 +404,19 @@ export function buildMannequin(opts = {}) {
   }
 
   // ---------------------------------------------------------------- genitals
+  // A flat patch of hair on the skin of the mound (lying along it on the sculpted body).
+  const pubic = (y, r) => {
+    if (!MESH) return blob('hips', surfAt([0, y, 0], [0, 0, 1]).add(new THREE.Vector3(0, 0, -0.005)), r, hairMat);
+    const h = meshSurf([0, y, 0], [0, 0, 1]);
+    const m = blob('hips', h.point.clone().addScaledVector(h.normal, -0.006), [r[0], r[1] * 0.8, r[2]], hairMat);
+    m.quaternion.premultiply(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), h.normal));
+    return m;
+  };
   const extraKeys = [];
   if (o.genitals === 'male') {
     const g = o.gSize;
     const hipsW = W('hips');
-    const base = surfacePoint(bodySDF, [0, 0.885, 0], [0, 0, 1]);
+    const base = surfAt([0, gy(0.885), 0], [0, 0, 1]);
     base.z -= 0.006;
     const erect = !!o.erect;
     const L = erect ? 0.12 + 0.07 * g : 0.065 + 0.035 * g;
@@ -351,25 +441,34 @@ export function buildMannequin(opts = {}) {
     const sc = base.clone().add(new THREE.Vector3(0, -0.038 - (erect ? 0 : 0.008) - 0.01 * g, -0.016));
     blob('hips', sc.clone().add(new THREE.Vector3(0, 0.008, 0)), [0.034 * ss, 0.03 * ss, 0.024 * ss], skinMat);
     for (const s of [1, -1]) blob('hips', sc.clone().add(new THREE.Vector3(s * 0.016 * ss, 0, 0)), [0.02 * ss, 0.026 * ss, 0.021 * ss], skinMat);
-    if (o.pubic) blob('hips', surfacePoint(bodySDF, [0, base.y + 0.03, 0], [0, 0, 1]).add(new THREE.Vector3(0, 0, -0.005)), [0.05, 0.03, 0.009], hairMat);
+    if (o.pubic) pubic(base.y + 0.03, [0.05, 0.03, 0.009]);
     extraKeys.push(['penis0', 'penis1'], ['penis1', 'penisTip']);
   } else if (o.genitals === 'female') {
     const g = o.gSize;
-    const top = surfacePoint(bodySDF, [0, 0.868, 0], [0, 0, 1]);
-    const bot = surfacePoint(bodySDF, [0, 0.84, -0.01], [0, 0, 1]);
+    const top = surfAt([0, gy(0.868), 0], [0, 0, 1]);
+    const bot = surfAt([0, gy(0.84), -0.01], [0, 0, 1]);
     const lr = 0.0085 * (0.8 + 0.4 * g);
     for (const s of [1, -1]) {
       seg('hips', top.clone().add(new THREE.Vector3(s * 0.0075, 0, -0.005)), bot.clone().add(new THREE.Vector3(s * 0.0075, 0.004, -0.007)), lr, skinMat);
     }
     blob('hips', top.clone().add(new THREE.Vector3(0, 0.006, -0.002)), [0.006, 0.009, 0.005], skinMat);
-    if (o.pubic) blob('hips', surfacePoint(bodySDF, [0, top.y + 0.025, 0], [0, 0, 1]).add(new THREE.Vector3(0, 0, -0.005)), [0.045, 0.028, 0.009], hairMat);
+    if (o.pubic) pubic(top.y + 0.025, [0.045, 0.028, 0.009]);
   }
 
   // ---------------------------------------------------------------- hair
+  // Hair and beards are shaped for the SDF head: on the sculpted head every
+  // point keeps its height above the skin, measured along rays from the skull's
+  // centre (old skull radius -> new skull radius per direction).
+  const fitHead = MESH ? headFit(prims.filter((p) => p.bone === 'head' && !p.sub), shape, W('head')) : null;
+  if (fitHead) {
+    for (const n of ['ponytail0', 'leftTwintail0', 'rightTwintail0']) if (b[n]) b[n].position.copy(fitHead.point(b[n].position));
+    update();
+  }
   if (o.hair !== 'none') {
     const hairFn = hairSDF(o.hair, o.bangs);
     const hairGeo = meshField(fieldFromFn(hairFn, [-0.17, -0.48, -0.19], [0.17, 0.3, 0.17], Q.hair));
     if (HI) refineToSurface(hairGeo, hairFn);
+    fitHead?.geometry(hairGeo);
     b.head.add(new THREE.Mesh(hairGeo, hairMat));
     if (o.hair === 'ponytail') {
       const j = ['ponytail0', 'ponytail1', 'ponytail2', 'ponytailTip'];
@@ -391,8 +490,9 @@ export function buildMannequin(opts = {}) {
 
   if (o.beard && o.beard !== 'none') {
     const beardFn = beardSDF(o.beard);
-    const beardGeo = meshField(fieldFromFn(beardFn, [-0.1, -0.04, -0.03], [0.1, 0.12, 0.13], Q.hair * 0.6));
+    const beardGeo = meshField(fieldFromFn(beardFn, [-0.1, -0.04, -0.03], [0.1, 0.12, 0.13], Q.hair * (MESH ? 0.45 : 0.6)));
     if (HI) refineToSurface(beardGeo, beardFn);
+    if (MESH) fitBeard(beardGeo, prims.filter((p) => p.bone === 'head' && !p.sub), shape, W('head'));
     b.head.add(new THREE.Mesh(beardGeo, hairMat));
   }
 
@@ -440,6 +540,147 @@ export function buildMannequin(opts = {}) {
   }
   for (const [k, c] of extraKeys) extras.push({ key: k, bone: b[k], child: b[c] });
   return { root, mapping: { bones, fingers, tips, extras, extraDefaults } };
+}
+
+// A beard keeps its height in front of the skin: placed by the head fit, then
+// moved along z so its gap to the new face (front depth) is what it had on the old.
+function fitBeard(geo, headPrims, shape, headPos) {
+  const a = geo.attributes.position;
+  const raw = a.array.slice();
+  const fit = headFit(headPrims, shape, headPos, 0.06);
+  fit.geometry(geo);
+  const newZ = frontDepth(shape, headPos);
+  // Line the nose up: the new face's nose tip (frontmost point of the middle
+  // column) against where the fit put the old one, fading out to the chin.
+  let noseY = 0.07, best = -1;
+  for (let y = 0.03; y <= 0.12; y += 0.002) { const z = newZ(0, y); if (z > best) { best = z; noseY = y; } }
+  const nose = fit.point(new THREE.Vector3(0, 0.069, 0.117)), chin = fit.point(new THREE.Vector3(0, -0.005, 0.08));
+  for (let i = 0; i < a.count; i++) {
+    const t = THREE.MathUtils.clamp((a.getY(i) - chin.y) / (nose.y - chin.y), 0, 1.5);
+    a.setY(i, a.getY(i) + (noseY - nose.y) * t);
+  }
+  geo.computeVertexNormals();
+  const sdf = fastSDF(headPrims, []);
+  const OLD_HEAD = 1.52;
+  const oldZ = (x, y) => {
+    let z = 0.2;
+    for (; z > -0.05; z -= 0.002) if (sdf(x, y + OLD_HEAD, z) < 0) break;
+    return z > -0.05 ? z : NaN;
+  };
+  // Only surfaces facing forward follow the face's depth; sides keep the head fit.
+  const nrm = geo.attributes.normal;
+  const z = new Float32Array(a.count);
+  for (let i = 0; i < a.count; i++) {
+    z[i] = a.getZ(i);
+    const zo = oldZ(raw[i * 3], raw[i * 3 + 1]);
+    const zn = newZ(a.getX(i), a.getY(i));
+    if (Number.isNaN(zo) || Number.isNaN(zn)) continue;
+    const want = zn + Math.max(0.001, raw[i * 3 + 2] - zo);
+    const k = THREE.MathUtils.smoothstep(nrm.getZ(i), 0.35, 0.8);
+    z[i] += k * THREE.MathUtils.clamp(want - z[i], -0.025, 0.025);
+  }
+  for (let i = 0; i < a.count; i++) a.setZ(i, z[i]);
+  a.needsUpdate = true;
+  geo.computeVertexNormals();
+}
+
+// Maps points made around the SDF head (head-local, head bone at y 1.52) onto
+// the sculpted head: a point at radius r in direction u from the old skull
+// centre goes to radius r + (newRadius(u) - oldRadius(u)) from the new centre.
+function headFit(headPrims, shape, headPos, low = 0) {
+  const NT = 48, NP = 96;
+  const OLD_HEAD = 1.52;
+  const sdf = fastSDF(headPrims, []);
+  const oc = new THREE.Vector3(0, 1.62 - low, 0.012);
+  const { asset, pos } = shape;
+  const hi = asset.bones.indexOf('head');
+  const pts = [];
+  const box = new THREE.Box3();
+  for (let i = 0; i < asset.vertices; i++) {
+    let w = 0;
+    for (let j = 0; j < 4; j++) if (asset.skinIndex[i * 4 + j] === hi) w += asset.skinWeight[i * 4 + j];
+    if (w < 128) continue;
+    const v = new THREE.Vector3(pos[i * 3], pos[i * 3 + 1], pos[i * 3 + 2]);
+    pts.push(v);
+    box.expandByPoint(v);
+  }
+  // Centre of the cranium: middle of the head box, a little above its middle.
+  const nc = box.getCenter(new THREE.Vector3());
+  nc.y += 0.18 * (box.max.y - box.min.y) * 0.5 - low;
+  const bin = (d) => {
+    const t = Math.min(NT - 1, Math.floor((Math.acos(THREE.MathUtils.clamp(d.y, -1, 1)) / Math.PI) * NT));
+    const p = Math.floor(((Math.atan2(d.z, d.x) + Math.PI) / (2 * Math.PI)) * NP) % NP;
+    return t * NP + p;
+  };
+  const rNew = new Float32Array(NT * NP).fill(-1);
+  const d = new THREE.Vector3();
+  for (const v of pts) {
+    d.subVectors(v, nc);
+    const r = d.length();
+    const k = bin(d.divideScalar(r));
+    if (r > rNew[k]) rNew[k] = r;
+  }
+  const rOld = new Float32Array(NT * NP);
+  const q = new THREE.Vector3();
+  for (let t = 0; t < NT; t++) {
+    for (let p = 0; p < NP; p++) {
+      const th = ((t + 0.5) / NT) * Math.PI, ph = ((p + 0.5) / NP) * 2 * Math.PI - Math.PI;
+      d.set(Math.sin(th) * Math.cos(ph), Math.cos(th), Math.sin(th) * Math.sin(ph));
+      let a = 0, c = 0.3;
+      for (let s = 0.004; s < 0.3; s += 0.004) {
+        q.copy(oc).addScaledVector(d, s);
+        if (sdf(q.x, q.y, q.z) > 0) { c = s; break; }
+        a = s;
+      }
+      for (let i = 0; i < 12; i++) {
+        const m = (a + c) / 2;
+        q.copy(oc).addScaledVector(d, m);
+        if (sdf(q.x, q.y, q.z) > 0) c = m; else a = m;
+      }
+      rOld[t * NP + p] = (a + c) / 2;
+    }
+  }
+  // Fill directions with no head vertex from their neighbours, then smooth.
+  let delta = new Float32Array(NT * NP).fill(NaN);
+  for (let k = 0; k < delta.length; k++) if (rNew[k] > 0) delta[k] = rNew[k] - rOld[k];
+  const nb = (k) => {
+    const t = Math.floor(k / NP), p = k % NP;
+    return [[t, p - 1], [t, p + 1], [t - 1, p], [t + 1, p]].filter(([a]) => a >= 0 && a < NT).map(([a, b]) => a * NP + ((b + NP) % NP));
+  };
+  for (let pass = 0; pass < 200 && delta.some(Number.isNaN); pass++) {
+    const next = delta.slice();
+    for (let k = 0; k < delta.length; k++) {
+      if (!Number.isNaN(delta[k])) continue;
+      const v = nb(k).map((j) => delta[j]).filter((x) => !Number.isNaN(x));
+      if (v.length) next[k] = v.reduce((x, y) => x + y) / v.length;
+    }
+    delta = next;
+  }
+  for (let pass = 0; pass < 4; pass++) {
+    const next = delta.slice();
+    for (let k = 0; k < delta.length; k++) next[k] = (2 * delta[k] + nb(k).reduce((x, j) => x + delta[j], 0)) / (2 + nb(k).length);
+    delta = next;
+  }
+  const point = (local) => {
+    q.set(local.x, local.y + OLD_HEAD, local.z);
+    d.subVectors(q, oc);
+    const r = d.length() || 1e-6;
+    d.divideScalar(r);
+    // Hair hugging the old skull gets a few mm more so the new one never shows through.
+    const k = bin(d), lift = 0.006 * THREE.MathUtils.clamp(1 - (r - rOld[k]) / 0.03, 0, 1);
+    return nc.clone().addScaledVector(d, r + delta[k] + lift).sub(headPos);
+  };
+  const geometry = (geo) => {
+    const a = geo.attributes.position, v = new THREE.Vector3();
+    for (let i = 0; i < a.count; i++) {
+      const m = point(v.fromBufferAttribute(a, i));
+      a.setXYZ(i, m.x, m.y, m.z);
+    }
+    a.needsUpdate = true;
+    geo.computeVertexNormals();
+    geo.computeBoundingSphere();
+  };
+  return { point, geometry };
 }
 
 // Weight each vertex to the bone owning its nearest primitive, blended with

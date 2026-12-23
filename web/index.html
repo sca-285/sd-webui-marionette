@@ -49,9 +49,9 @@
       <button data-mode="translate" title="Move gizmo for hips / IK targets (T, Maya: W)">Move</button>
       <button id="ikToggle" title="Drag hands/feet with IK (I)">IK</button>
       <button id="spaceToggle" title="Local / world gizmo space (Q)">Local</button>
+      <span class="sep"></span>
       <button id="ctrlToggle" class="on" title="Show / hide the rig controls (H)">Controls</button>
       <button id="skelToggle" class="on" title="Show / hide the skeleton (OpenPose overlay) over the camera view (Shift+H)">Skeleton</button>
-      <button id="colorCodeBtn" title="Colour IDs: every character and every object in a colour of its own (viewport and Shaded output)">Colour IDs</button>
       <span class="sep"></span>
       <span class="seg" id="viewLayouts" title="View layout (Space: maximise the pane under the mouse / back)">
         <button data-layout="single" class="on" title="One view">1</button>
@@ -59,14 +59,20 @@
         <button data-layout="quad" title="Four views">4</button>
       </span>
       <button id="camView" class="on" title="Look through the shot camera (Numpad 0)">Camera view</button>
-      <button id="alignCam" title="Move the shot camera to this view (Ctrl+Alt+Numpad 0)">Cam ← view</button>
       <button id="cropTool" title="Drag a frame to crop (K)">Crop</button>
+      <span class="tb-menu">
+        <button id="viewMore" title="More view options" aria-haspopup="true" aria-expanded="false">More ▾</button>
+        <span class="tb-pop" id="viewMorePop" hidden>
+          <button id="alignCam" title="Move the shot camera to this view (Ctrl+Alt+Numpad 0)">Shot camera ← this view</button>
+          <button id="colorCodeBtn" title="Colour IDs: every character and every object in a colour of its own (viewport and Shaded output)">Colour IDs</button>
+        </span>
+      </span>
       <span class="sep"></span>
       <button id="undo" title="Undo (Ctrl+Z)">Undo</button>
       <button id="redo" title="Redo (Ctrl+Y)">Redo</button>
       <span class="sep"></span>
       <button id="capture" class="primary" title="Render every enabled pass from this camera (C)">Capture</button>
-      <button id="send" class="primary" title="Send captured passes to ControlNet">Send</button>
+      <button id="send" class="primary" title="Send captured passes to ControlNet" hidden>Send</button>
     </div>
     <div id="toast" hidden></div>
   </main>
@@ -89,7 +95,13 @@
       <div id="modelInfo" class="muted"></div>
     </details>
 
-    <details open id="extrasPanel" data-tab="character">
+    <details open id="castPanel" data-tab="character">
+      <summary>Cast prompt <span class="hint" id="castWho"></span></summary>
+      <textarea id="castPrompt" rows="3" placeholder="What this character is: red hair, silver armor &lt;lora:name:0.8&gt;"></textarea>
+      <div class="hint">Marionette Cast (txt2img / img2img, below the editor): this prompt and its LoRAs act only on this figure, as the shot camera sees it. The WebUI prompt is the shared scene.</div>
+    </details>
+
+    <details id="extrasPanel" data-tab="character" data-user-closed="1">
       <summary>Extras · any model</summary>
       <div class="muted">Horns and animal ears for every character; genitals for loaded models and the base meshes (the mannequin has its own in Body).</div>
       <div class="row">
@@ -112,8 +124,8 @@
       <summary>Body (built-in mannequin)</summary>
       <label>Detail <select id="bDetail">
         <option value="simple">Simple · wooden mannequin (fastest)</option>
-        <option value="standard">Standard · smooth body (default)</option>
-        <option value="high">High · dense mesh, anatomy, sculpted hands</option>
+        <option value="standard">Sculpted · one-piece body (default)</option>
+        <option value="high">Sculpted · finer hair</option>
       </select></label>
       <div class="grid3" id="bodyPresets"></div>
       <div id="bodySliders"></div>
@@ -148,8 +160,11 @@
 
     <details open data-tab="pose">
       <summary>Pose</summary>
-      <button id="openPoseLib" class="primary" title="Browse, save and apply poses with previews (L)">Pose library (L)</button>
-      <div class="grid2" id="posePresets"></div>
+      <div class="row pose-find">
+        <input id="poseFind" type="search" placeholder="Find a pose… (Enter)" autocomplete="off">
+        <button id="openPoseLib" class="primary" title="Browse, save and apply poses with previews (L)">Library (L)</button>
+      </div>
+      <details class="quick-poses"><summary class="muted">Quick poses</summary><div class="grid2" id="posePresets"></div></details>
       <div class="row">
         <button id="resetBone">Reset bone</button>
         <button id="resetPose">Reset all</button>
@@ -159,7 +174,21 @@
         <button id="mirrorRL" title="Copy right side to left">Mirror R→L</button>
         <button id="flipPose">Flip</button>
       </div>
-      <div class="sub">IK &amp; contact</div>
+      <div class="sub">Hands</div>
+      <div class="hands">
+        <div><span>Left</span><select id="handL"></select></div>
+        <div><span>Right</span><select id="handR"></select></div>
+      </div>
+      <label>Left curl <input id="curlL" type="range" min="0" max="1" step="0.01" value="0"></label>
+      <label>Right curl <input id="curlR" type="range" min="0" max="1" step="0.01" value="0"></label>
+      <div class="row">
+        <button id="savePose">Save pose</button>
+        <label class="btn">Load pose<input id="loadPose" type="file" accept=".json"></label>
+      </div>
+    </details>
+
+    <details data-tab="pose" data-user-closed="1">
+      <summary>IK &amp; contact</summary>
       <label class="check" title="Joints only bend the way a real body can (elbows and knees one way, limited shoulder, hip, spine, wrist and finger range)"><input id="jointLimits" type="checkbox" checked> Anatomical joint limits</label>
       <label class="check"><input id="pinFeet" type="checkbox" checked> Pin feet when moving the hips</label>
       <label class="check"><input id="liveMirror" type="checkbox"> Live mirror (symmetric posing)</label>
@@ -171,19 +200,12 @@
         <button id="sitOn" title="Sit on the chair / bed / bench under the hips; feet go to the floor">Sit on prop below</button>
       </div>
       <div class="muted">IK mode (I): cubes move hands/feet, small diamonds aim elbows and knees.</div>
-      <div class="sub">Animation</div>
-      <div class="row">
-        <select id="animClip" title="Animation clips: the model's own, or from loaded animation files"></select>
-        <label class="btn" title="Load an animation file (.fbx / .glb, e.g. from Mixamo): retargeted onto the active character">Load…<input id="animFile" type="file" accept=".fbx,.glb,.gltf" hidden></label>
-      </div>
-      <div class="row anim-row">
-        <button id="animPlay" title="Play / pause">▶</button>
-        <input id="animTime" type="range" min="0" max="1" step="0.001" value="0" title="Scrub to pick a frame">
-        <output id="animFrame">–</output>
-      </div>
-      <label class="check"><input id="animInPlace" type="checkbox" checked> Keep the character where it stands</label>
-      <button id="animToLib" title="Save the current frame as a pose in the library">Save frame to pose library</button>
-      <div class="sub">Face (OpenPose face points)</div>
+      <label class="check"><input id="fingerHandles" type="checkbox"> Always show finger controls</label>
+      <label>Control colours <select id="ctrlScheme"></select></label>
+    </details>
+
+    <details data-tab="pose" data-user-closed="1">
+      <summary>Face &amp; gaze</summary>
       <label>Mouth open <output id="faceOpenOut"></output><input id="faceOpen" data-face="open" type="range" min="0" max="1" step="0.01" value="0"></label>
       <label>Smile <output id="faceSmileOut"></output><input id="faceSmile" data-face="smile" type="range" min="0" max="1" step="0.01" value="0"></label>
       <label>Eyes closed <output id="faceBlinkOut"></output><input id="faceBlink" data-face="blink" type="range" min="0" max="1" step="0.01" value="0"></label>
@@ -192,16 +214,10 @@
         <button id="lookCam" title="Turn neck and head toward the shot camera">Head → camera</button>
         <label class="check"><input id="eyesFollow" type="checkbox" checked> Eyes follow camera</label>
       </div>
-      <label class="check"><input id="fingerHandles" type="checkbox"> Always show finger controls</label>
-      <label>Control colours <select id="ctrlScheme"></select></label>
-      <div class="sub">Hands</div>
-      <div class="hands">
-        <div><span>Left</span><select id="handL"></select></div>
-        <div><span>Right</span><select id="handR"></select></div>
-      </div>
-      <label>Left curl <input id="curlL" type="range" min="0" max="1" step="0.01" value="0"></label>
-      <label>Right curl <input id="curlR" type="range" min="0" max="1" step="0.01" value="0"></label>
-      <div class="sub">Pose from image</div>
+    </details>
+
+    <details data-tab="pose" data-user-closed="1">
+      <summary>Pose from a photo</summary>
       <div class="row">
         <label class="btn" title="Detect people in a photo or render (uses the WebUI's ControlNet DWPose / OpenPose)">Detect from image<input id="detectImg" type="file" accept="image/*"></label>
         <label class="btn" title="OpenPose JSON from ControlNet's editor / preview or any OpenPose tool">OpenPose JSON<input id="importJSON" type="file" accept=".json"></label>
@@ -215,15 +231,26 @@
         <button id="flipDepth" title="Swap the selected bone between in front of / behind its joint as seen from the camera; the silhouette stays the same (D)">Flip depth</button>
         <span class="muted">One photo can't tell front from back: fix limbs with D.</span>
       </div>
+    </details>
+
+    <details data-tab="pose" data-user-closed="1">
+      <summary>Animation</summary>
       <div class="row">
-        <button id="savePose">Save pose</button>
-        <label class="btn">Load pose<input id="loadPose" type="file" accept=".json"></label>
+        <select id="animClip" title="Animation clips: the model's own, or from loaded animation files"></select>
+        <label class="btn" title="Load an animation file (.fbx / .glb, e.g. from Mixamo): retargeted onto the active character">Load…<input id="animFile" type="file" accept=".fbx,.glb,.gltf" hidden></label>
       </div>
+      <div class="row anim-row">
+        <button id="animPlay" title="Play / pause">▶</button>
+        <input id="animTime" type="range" min="0" max="1" step="0.001" value="0" title="Scrub to pick a frame">
+        <output id="animFrame">–</output>
+      </div>
+      <label class="check"><input id="animInPlace" type="checkbox" checked> Keep the character where it stands</label>
+      <button id="animToLib" title="Save the current frame as a pose in the library">Save frame to pose library</button>
     </details>
 
     <details open id="propsPanel" data-mode="pose" data-tab="props">
       <summary>Props &amp; modeling</summary>
-      <div class="muted">Pick <b>Object</b> or <b>Edit</b> in the toolbar to work on props.</div>
+      <div class="muted pose-only">Pick <b>Object</b> (move, rotate, boolean, paint) or <b>Edit</b> (mesh tools) in the toolbar to work on props.</div>
       <div class="row">
         <select id="propCat"></select>
         <select id="propItem"></select>
@@ -362,8 +389,6 @@
 
     <details open data-tab="camera">
       <summary>Camera</summary>
-      <div class="sub">Frame (aspect ratio)</div>
-      <div class="aspects" data-aspects></div>
       <div class="sub">Shot composer</div>
       <label>Shot size <select id="shotSize"></select></label>
       <div class="row">

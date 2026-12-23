@@ -169,8 +169,8 @@ const F = [
     hips: [10, 0, -4], spine: [16, -10, 6], neck: [-14, 0, 0], head: [-10, -10, -6],
     ik: { leftHand: { at: 'leftLowerLeg', off: [-0.02, 0.09, 0.0], pole: [0.8, 0, 0] }, rightHand: { at: 'leftLowerLeg', off: [0.02, 0.07, 0.06], pole: [-0.6, 0, 0.6] },
       leftFoot: { at: 'support', off: [0, 0.06, -0.08], pole: [0.1, 0.3, 1] } },
-    legs: { leftUpperLeg: [0.08, -0.05, 1], leftLowerLeg: [0.02, -1, 0.0], rightUpperLeg: [-0.08, -1, -0.15], rightLowerLeg: [0, -1, -0.05] },
-    hands: { left: flat, right: soft }, support: ['Furniture', 'Crate', [0.1, 0, 0.6], 0] } },
+    legs: { leftUpperLeg: [0.08, 0.5, 0.86], leftLowerLeg: [0.02, -1, 0.1], rightUpperLeg: [-0.08, -1, -0.05], rightLowerLeg: [0, -1, 0] },
+    hands: { left: flat, right: soft }, support: ['Furniture', 'Crate', [0.1, 0, 0.45], 0] } },
   { name: 'Stool, legs crossed', tags: ['female', 'stool', 'sitting', 'crossed legs'], body: {
     spine: [-4, -8, 6], head: [6, -10, -8], feet: 'free',
     ik: { leftHand: { at: 'rightUpperLeg', off: [0.04, 0.03, 0.12], pole: [0.6, -0.6, -0.4] }, rightHand: { at: 'rightUpperLeg', off: [-0.03, 0.03, 0.18], pole: [-0.6, -0.6, 0] } },
@@ -248,7 +248,9 @@ const M = [
     legs: legsL('step'), hands: { left: 'Pinch (pads)', right: 'Relaxed' } } },
   { name: 'Collar pop', tags: ['male', 'jacket', 'cool'], body: {
     hips: [0, 0, -4], spine: [-6, 0, 4], neck: [-6, 0, 0], head: [-8, 10, 0],
-    ik: { leftHand: { at: 'neck', off: [0.07, 0.0, 0.03], pole: [1, -0.4, 0] }, rightHand: { at: 'neck', off: [-0.07, 0.0, 0.03], pole: [-1, -0.4, 0] } },
+    // Fingers on the collar points beside the neck, elbows out to the sides.
+    ik: { leftHand: { at: 'neck', off: [-0.08, 0.05, 0.03], pole: [-1, 0.35, 0] }, rightHand: { at: 'neck', off: [0.08, 0.05, 0.03], pole: [1, 0.35, 0] } },
+    wrist: { left: [-20, 10], right: [-20, 10] },
     legs: maleLean, hands: { left: 'Pinch (pads)', right: 'Pinch (pads)' } } },
   { name: 'Adjusting the lapels', tags: ['male', 'suit', 'jacket'], body: {
     spine: [-4, 0, 0], neck: [-2, 0, 0], head: [-4, 6, 0],

@@ -33,6 +33,13 @@ You can add your own models to `extensions/sd-webui-marionette/models/` or `mode
 
 Press `/` to search for any setting by name. `H` hides the control rings and `Shift+H` the skeleton (also the **Controls** and **Skeleton** buttons).
 
+## Marionette Cast (one prompt and LoRA set per character)
+1. In the editor inside txt2img or img2img, select a character and write its **Cast prompt** (Model tab), LoRAs included: `red hair, silver armor <lora:knight:0.8>`.
+2. The WebUI prompt is the shared scene: it leads every character's prompt and fills the background.
+3. Click **Generate**. The editor sends a region map of the figures as the shot camera sees them; the *Marionette Cast* accordion holds the settings.
+
+How it works, on Forge Neo and reForge (SDXL / SD 1.5 UNets): the character prompts are blended per region in every cross-attention layer (one UNet pass per step), and a character's LoRAs are not merged into the model: each LoRA layer adds its output only inside that character's mask (or only in that character's attention group), its text-encoder part only to that character's prompt. From *Characters apart until* on, the characters fade towards the shared prompt so the last steps make one coherent image.
+
 ## Notes
 - The realistic base bodies come from Blender Studio's *Human Base Meshes* (CC0) and were auto-rigged for this extension. The stylised bodies in that pack are not included.
 - Adult content is opt-in, hidden by default, and only for adult characters.

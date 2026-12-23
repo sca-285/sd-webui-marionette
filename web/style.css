@@ -63,7 +63,18 @@ body {
 .xform input { padding: 2px 4px; min-width: 0; }
 .grid3 button, .grid2 button { padding: 4px 4px; }
 details.keys-help { border: 0; padding: 0; }
-#propsPanel[data-mode="pose"] .model-only, #propsPanel:not([data-mode="edit"]) .edit-only { opacity: 0.45; pointer-events: none; }
+/* Modeling tools only show in the mode that uses them (Object / Edit in the toolbar). */
+#propsPanel[data-mode="pose"] .model-only, #propsPanel:not([data-mode="edit"]) .edit-only { display: none; }
+#propsPanel:not([data-mode="pose"]) .pose-only { display: none; }
+/* Toolbar "More" menu */
+.tb-menu { position: relative; display: inline-flex; flex: none; }
+/* fixed: the toolbar scrolls sideways, which would clip it */
+.tb-pop { position: fixed; z-index: 30; display: flex; flex-direction: column; gap: 4px;
+  padding: 6px; background: var(--panel, #fff); border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 6px 20px rgba(0,0,0,.18); }
+.tb-pop[hidden] { display: none; }
+.tb-pop button { white-space: nowrap; text-align: left; }
+.pose-find input { flex: 1; min-width: 0; }
+.quick-poses > summary { cursor: pointer; margin: 4px 0; }
 input[type=color] { width: 44px; height: 26px; padding: 0 2px; border: 1px solid var(--border); border-radius: 6px; background: var(--input); }
 table.keys { width: 100%; border-collapse: collapse; font-size: 12px; margin-top: 6px; }
 table.keys td { padding: 2px 4px 2px 0; vertical-align: top; }

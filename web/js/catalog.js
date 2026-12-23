@@ -20,8 +20,26 @@ export const CATEGORIES = [
 
 const tag = (cat, list, extra = {}) => list.map((e) => ({ ...extra, ...e, cat, id: `${cat}:${e.name}` }));
 
+// Basics: the quick poses of the Pose tab. The old direction presets only set
+// the limbs, so the body floated (kneeling, squat) or sat on nothing; they now
+// go through bodypose.js (grounded, feet flat) and the seated ones reuse a
+// full library pose that has a floor or a chair under it.
+const SAME_AS = {
+  Sitting: SUPPORT.find((e) => e.name === 'Sitting on a chair'),
+  Kneeling: GROUND.find((e) => e.name === 'Kneeling on one knee'),
+  Squat: GROUND.find((e) => e.name === 'Deep squat'),
+  'Cross-legged': GROUND.find((e) => e.name === 'Sitting cross-legged'),
+};
+const pick = (dirs, re) => Object.fromEntries(Object.entries(dirs).filter(([k]) => re.test(k)));
+const BASIC_EXTRA = { 'Jump (star)': { lift: 0.3, feet: 'free' }, Running: { feet: 'free' } };
+export const BASICS = Object.entries(POSE_PRESETS).map(([name, dirs]) => {
+  const same = SAME_AS[name];
+  if (same) return { ...same, name, tags: [...(same.tags || []), 'basic'] };
+  return { name, tags: ['basic'], body: { arms: pick(dirs, /Arm$/), legs: pick(dirs, /Leg$/), ...BASIC_EXTRA[name] } };
+});
+
 export const CATALOG = [
-  ...tag('basics', Object.keys(POSE_PRESETS).map((name) => ({ name, preset: name, tags: ['basic'] }))),
+  ...tag('basics', BASICS),
   ...tag('standing', STANDING),
   ...tag('action', ACTION),
   ...tag('air', AIR),

@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { TransformControls } from 'three/addons/controls/TransformControls.js';
-import { BODY_SLIDERS, BODY_PRESETS, DEFAULT_BODY, HAIR_GROUPS, BEARD_STYLES } from './mannequin.js';
+import { BODY_SLIDERS, BODY_PRESETS, DEFAULT_BODY, HAIR_GROUPS, BEARD_STYLES, bodyOptions } from './mannequin.js';
 import { POSE_PRESETS, HAND_PRESETS, WING_PRESETS, SIDES, Rig } from './rig.js';
 import { Character, buildModel, disposeRoot, characterMeshes, REGION_COLORS, loadAnimationSource } from './characters.js';
 import { Outliner } from './outliner.js';
@@ -630,7 +630,7 @@ $('modelFile').addEventListener('change', async (e) => {
 // ------------------------------------------------------------------ body panel (mannequin)
 
 const legacyModel = settings.characters?.[0]?.spec || settings.model;
-let bodyOpts = { ...DEFAULT_BODY, ...(legacyModel?.kind === 'mannequin' ? legacyModel.opts : {}) };
+let bodyOpts = bodyOptions(legacyModel?.kind === 'mannequin' ? legacyModel.opts : {});
 const bodyInputs = {};
 
 for (const [name, preset] of Object.entries(BODY_PRESETS)) {
@@ -691,7 +691,7 @@ function syncBodyUI(fromModel = true) {
   $('bodyPanel').dataset.forceHidden = isMannequin ? '0' : '1';
   $('bodyPanel').hidden = !isMannequin || sideTabs.current !== 'character';
   syncExtrasUI();
-  if (fromModel && isMannequin && modelSpec.opts) bodyOpts = { ...DEFAULT_BODY, ...modelSpec.opts };
+  if (fromModel && isMannequin && modelSpec.opts) bodyOpts = bodyOptions(modelSpec.opts);
   for (const [key] of BODY_SLIDERS) {
     bodyInputs[key].r.value = bodyOpts[key];
     bodyInputs[key].out.textContent = Math.round(bodyOpts[key] * 100);
@@ -716,8 +716,8 @@ async function rebuildBody() {
     do {
       rebuilding.again = false;
       const spec = { kind: 'mannequin', opts: { ...bodyOpts } };
-      if (bodyOpts.detail === 'high') {
-        toast('Building high-detail body…');
+      if (bodyOpts.detail === 'high' && (bodyOpts.hair !== 'none' || bodyOpts.beard !== 'none')) {
+        toast('Building fine hair…');
         await new Promise((r) => setTimeout(r, 30)); // let the toast paint
       }
       if (await loadModel(spec, { keepPose: true })) {
@@ -761,6 +761,7 @@ function setActiveCharacter(c, { keepSelection = false } = {}) {
   }
   syncBodyUI();
   syncFaceUI();
+  syncCastUI();
   if (changed) { setAnimPlaying?.(false); anim = null; }
   queueLightSubject();
   refreshClipList();
@@ -815,7 +816,7 @@ function removeCharacter(c) {
 
 function serializeCharacters() {
   return characters.map((c) => ({
-    id: c.id, name: c.name, color: c.color, visible: c.visible, locked: c.locked, tint: !!c.tint, attach: c.attach || null,
+    id: c.id, name: c.name, color: c.color, visible: c.visible, locked: c.locked, tint: !!c.tint, attach: c.attach || null, cast: c.cast || '',
     spec: c.spec?.kind === 'file' ? null : c.spec, pose: c.rig?.getPose() || null,
   }));
 }
@@ -847,6 +848,7 @@ async function restoreCharacters(list, activeId) {
     }
     c.color = d.color || c.color;
     c.locked = !!d.locked;
+    c.cast = d.cast || '';
     if (!!d.tint !== !!c.tint || c.root?.userData.tinted !== (colorCodeOn || !!d.tint) + c.color) { c.tint = !!d.tint; applyCharacterColor(c); }
     c.setVisible(d.visible !== false);
   }
@@ -1815,13 +1817,38 @@ function poseChanged() {
 for (const name of Object.keys(POSE_PRESETS)) {
   const b = document.createElement('button');
   b.textContent = name;
+  // Same as the library's Basics entry: grounded, and a seat or floor under it.
   b.addEventListener('click', () => {
     if (!rig) return;
-    pushUndo();
-    rig.applyDirections(POSE_PRESETS[name]);
-    poseChanged();
+    const d = poseLibrary.builtinData(`basics:${name}`);
+    if (d) poseLibrary.use(d.pose);
   });
   $('posePresets').append(b);
+}
+
+// Pose search box: opens the library with the text as its search.
+$('poseFind').addEventListener('keydown', (e) => {
+  e.stopPropagation();
+  if (e.key !== 'Enter') return;
+  poseLibrary.open();
+  poseLibrary.search.value = $('poseFind').value.trim();
+  poseLibrary.render();
+  $('poseFind').value = '';
+});
+
+// Toolbar "More" menu (rarely used view options).
+{
+  const btn = $('viewMore'), pop = $('viewMorePop');
+  const setOpen = (on) => {
+    if (on) {
+      const r = btn.getBoundingClientRect();
+      pop.style.left = `${r.left}px`;
+      pop.style.bottom = `${window.innerHeight - r.top + 6}px`;
+    }
+    pop.hidden = !on; btn.setAttribute('aria-expanded', String(on)); btn.classList.toggle('on', on); };
+  btn.addEventListener('click', (e) => { e.stopPropagation(); setOpen(pop.hidden); });
+  pop.addEventListener('click', () => setOpen(false));
+  document.addEventListener('pointerdown', (e) => { if (!pop.hidden && !e.target.closest('.tb-menu')) setOpen(false); });
 }
 
 for (const [id, side] of [['handL', 'left'], ['handR', 'right']]) {
@@ -2317,7 +2344,7 @@ function updateTags() {
   currentTags = Cam.cameraTags(rig, camera, controls.target, roll, kp2, W, H, $('tagStyle').value);
   $('tags').value = currentTags;
   $('tagsHud').textContent = currentTags;
-  if (CTX !== 'tab') bridge?.setState?.(CTX, JSON.stringify({ tags: currentTags }));
+  pushState();
 }
 const queueCameraChange = debounce(() => { updateTags(); queueSync(); settings.cameras = camerasData(); saveSettings(); }, 250);
 $('tagStyle').addEventListener('change', () => { settings.tagStyle = $('tagStyle').value; saveSettings(); updateTags(); });
@@ -2504,6 +2531,74 @@ $('targetTab').addEventListener('change', () => {
 if (CTX !== 'tab') $('targetRow').hidden = true;
 if (!bridge) $('followSize').checked = false;
 
+// Everything passes.render needs for the current shot.
+function passJob(want, W, H) {
+  return {
+    scene, camera, rigs: visibleRigs(), W, H,
+    hide: [handles, gizmo, grid, ikTargets, shotHelper, camHelpers, props.gizmo, aimMarker, lightRig.handles],
+    maskHide: $('maskCharOnly').checked ? [props.group] : [],
+    segGroups: [
+      ...characters.filter((c) => c.visible && c.root).map((c) => ({ objects: [c.root], color: segColor('person') })),
+      ...props.meshes.filter((m) => m.visible).map((m) => ({ objects: [m], color: segColor(m.userData.seg || defaultSegClass(m.userData.kind)) })),
+    ],
+    segBackground: $('segBg').value ? segColor($('segBg').value) : [0, 0, 0],
+    regionGroups: characters.filter((c) => c.visible && c.root).map((c) => ({ name: c.name, objects: [c.root], color: hexRGB(c.color) })),
+    light: $('lightFollowKey').checked ? lightRig.keyRelativeTo(camera) : { az: +$('lightAz').value, el: +$('lightEl').value },
+    extraBox: props.worldBounds(),
+    passes: want,
+    opts: {
+      hands: $('optHands').checked, face: $('optFace').checked,
+      flipX: $('optFlipX').checked, flipY: $('optFlipY').checked, extras: $('optExtras').checked,
+      face70: $('optFace70').checked, eyesFollow: $('eyesFollow').checked,
+    },
+  };
+}
+
+// ------------------------------------------------------------------ Marionette Cast
+// Each character's Cast prompt goes to the WebUI script with the region map of
+// the shot (one flat colour per visible character, occlusion-aware), so the
+// prompt and its LoRAs act only on that figure.
+function syncCastUI() {
+  $('castPrompt').value = activeChar?.cast || '';
+  $('castPrompt').disabled = !activeChar;
+  $('castWho').textContent = activeChar ? '· ' + activeChar.name : '';
+}
+$('castPrompt').addEventListener('input', () => {
+  if (!activeChar) return;
+  activeChar.cast = $('castPrompt').value;
+  queueCharSave();
+  queueSync();
+});
+let castPayload = null;
+function castCharacters() {
+  return characters.filter((c) => c.visible && c.root && (c.cast || '').trim());
+}
+function buildCast() {
+  castPayload = null;
+  const list = castCharacters();
+  if (!list.length || !rig) return null;
+  applyRoll();
+  const { W, H } = size();
+  props.setCaptureMode(true);
+  let out;
+  try {
+    out = passes.render(passJob(new Set(['regions']), W, H));
+  } finally {
+    props.setCaptureMode(false);
+    requestRender();
+  }
+  if (!out?.regions) return null;
+  castPayload = {
+    regions: out.regions.toDataURL('image/png'),
+    characters: list.map((c) => ({ name: c.name, color: hexRGB(c.color), prompt: c.cast.trim() })),
+  };
+  return castPayload;
+}
+function pushState() {
+  if (CTX === 'tab') return;
+  bridge?.setState?.(CTX, JSON.stringify(castPayload ? { tags: currentTags, cast: castPayload } : { tags: currentTags }));
+}
+
 function capture() {
   if (!rig) return null;
   applyRoll();
@@ -2516,25 +2611,7 @@ function capture() {
   try {
     passes.renderer.shadowMap.enabled = !!lightRig.state.shadows;
     passes.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-    out = passes.render({
-      scene, camera, rigs: visibleRigs(), W, H,
-      hide: [handles, gizmo, grid, ikTargets, shotHelper, camHelpers, props.gizmo, aimMarker, lightRig.handles],
-      maskHide: $('maskCharOnly').checked ? [props.group] : [],
-      segGroups: [
-        ...characters.filter((c) => c.visible && c.root).map((c) => ({ objects: [c.root], color: segColor('person') })),
-        ...props.meshes.filter((m) => m.visible).map((m) => ({ objects: [m], color: segColor(m.userData.seg || defaultSegClass(m.userData.kind)) })),
-      ],
-      segBackground: $('segBg').value ? segColor($('segBg').value) : [0, 0, 0],
-      regionGroups: characters.filter((c) => c.visible && c.root).map((c) => ({ name: c.name, objects: [c.root], color: hexRGB(c.color) })),
-      light: $('lightFollowKey').checked ? lightRig.keyRelativeTo(camera) : { az: +$('lightAz').value, el: +$('lightEl').value },
-      extraBox: props.worldBounds(),
-      passes: want,
-      opts: {
-        hands: $('optHands').checked, face: $('optFace').checked,
-        flipX: $('optFlipX').checked, flipY: $('optFlipY').checked, extras: $('optExtras').checked,
-        face70: $('optFace70').checked, eyesFollow: $('eyesFollow').checked,
-      },
-    });
+    out = passes.render(passJob(want, W, H));
   } finally {
     props.setCaptureMode(false);
   }
@@ -2636,6 +2713,13 @@ $('downloadJSON').addEventListener('click', () => {
 const editorApi = {
   ctx: CTX,
   autoSend: () => $('autoSend').checked,
+  hasCast: () => castCharacters().length > 0 || !!castPayload, // a stale payload must be cleared too
+  // Called by the WebUI bridge right before Generate.
+  beforeGenerate() {
+    buildCast();
+    pushState();
+    return !!castPayload;
+  },
   async captureAndSend(tab) {
     const res = capture();
     return res ? sendCapture(res, tab) : false;

@@ -309,12 +309,16 @@
     const btn = e.target.closest && e.target.closest('#txt2img_generate, #img2img_generate');
     if (!btn) return;
     const tab = btn.id.split('_')[0];
-    const api = [...(editors[tab]?.values() || [])].find((x) => x.autoSend());
-    if (!api) return;
+    const list = [...(editors[tab]?.values() || [])];
+    const api = list.find((x) => x.autoSend());
+    // Marionette Cast: the editor with Cast prompts writes them and the region map into the state box.
+    const cast = list.find((x) => x.hasCast?.());
+    if (!api && !cast) return;
     e.preventDefault();
     e.stopImmediatePropagation();
     try {
-      if (await api.captureAndSend(tab)) await sleep(1200); // let Gradio finish the upload
+      if (cast && cast.beforeGenerate()) await sleep(250); // let Gradio take the new state
+      if (api && await api.captureAndSend(tab)) await sleep(1200); // let Gradio finish the upload
     } catch (err) {
       console.error('[rigged-pose]', err);
     }

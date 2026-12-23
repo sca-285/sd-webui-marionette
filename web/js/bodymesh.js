@@ -101,6 +101,15 @@ export function bodyGeometry(pos, extraArms = []) {
   const bi = (n) => { let i = bones.indexOf(n); if (i < 0) { i = bones.length; bones.push(n); } return i; };
   const nv = asset.vertices;
   let P = Array.from(pos), SI = Array.from(asset.skinIndex), SW = Array.from(asset.skinWeight), I = Array.from(asset.index);
+  // Rest normals, to tuck the roots of extra arms under the skin.
+  let N = null;
+  if (extraArms.length) {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    g.setIndex(Array.from(asset.index));
+    g.computeVertexNormals();
+    N = g.attributes.normal.array;
+  }
   for (const ex of extraArms) {
     for (const side of ['left', 'right']) {
       const chain = (n) => n.startsWith(side) && !/Shoulder|Leg|Foot|Toes/.test(n);
@@ -108,9 +117,13 @@ export function bodyGeometry(pos, extraArms = []) {
       for (let v = 0; v < nv; v++) {
         let a = 0;
         for (let j = 0; j < 4; j++) if (chain(asset.bones[asset.skinIndex[v * 4 + j]])) a += asset.skinWeight[v * 4 + j];
-        if (a < 128) continue;
+        if (a < 40) continue;
+        // The copy grows out of the torso: where the arm's weight fades the
+        // offset fades too and the skin sinks a little under the body's own,
+        // so there is no cut edge, only a shoulder rising from the side.
+        const t = Math.min(1, (a - 40) / 140), k = t * t * (3 - 2 * t), sink = (1 - k) * 0.012;
         map.set(v, P.length / 3);
-        P.push(pos[v * 3] + ex.offset.x, pos[v * 3 + 1] + ex.offset.y, pos[v * 3 + 2] + ex.offset.z);
+        P.push(pos[v * 3] + ex.offset.x * k - N[v * 3] * sink, pos[v * 3 + 1] + ex.offset.y * k - N[v * 3 + 1] * sink, pos[v * 3 + 2] + ex.offset.z * k - N[v * 3 + 2] * sink);
         for (let j = 0; j < 4; j++) {
           const name = asset.bones[asset.skinIndex[v * 4 + j]];
           SI.push(bi(name.startsWith(side) ? ex.rename(name) : name));

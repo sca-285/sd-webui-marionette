@@ -66,7 +66,8 @@ const elbowPole = (rig, side, dir, yaw) => {
 //     cant (deg), pole (draw elbow direction), shape (draw hand) }.
 //   reach[].pole: the way the reaching elbow points (upright frame).
 export function applyEntry(rig, e, { root = null, HAND_PRESETS = {}, POSE_PRESETS = {} } = {}) {
-  if (e.body) applyBodyPose(rig, e.body, { root });
+  let placed = null;
+  if (e.body) placed = applyBodyPose(rig, e.body, { root }).support;
   else if (e.dirs) rig.applyDirections(e.dirs);
   else if (e.preset) rig.applyDirections(POSE_PRESETS[e.preset]);
   if (e.handsPreset) for (const [side, n] of Object.entries(e.handsPreset)) rig.setCurl(side, HAND_PRESETS[n]);
@@ -167,5 +168,5 @@ export function applyEntry(rig, e, { root = null, HAND_PRESETS = {}, POSE_PRESET
     hips.position.copy(hips.parent.worldToLocal(w));
     rig.root.updateMatrixWorld(true);
   }
-  return { held, support: e.body?.support || e.support || null };
+  return { held, support: placed || e.body?.support || e.support || null };
 }

@@ -271,7 +271,7 @@ class RiggedPoseScript(scripts.Script):
                 "The main prompt is the scene: it leads every character and fills the background."
             )
             with gr.Row():
-                cast_on = gr.Checkbox(label="Enable", value=True, elem_id=f"marionette_cast_on_{tab}")
+                cast_on = gr.Checkbox(label="Enable", value=False, elem_id=f"marionette_cast_on_{tab}")
                 cast_common = gr.Checkbox(label="Main prompt leads each character's prompt", value=True)
             with gr.Row():
                 cast_until = gr.Slider(0.3, 1.0, value=0.75, step=0.05, label="Characters apart until (share of steps)")

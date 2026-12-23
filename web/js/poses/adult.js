@@ -264,10 +264,11 @@ export const ADULT = applyTouch([
     legs: { leftUpperLeg: [0.55, 0, 0.85], leftLowerLeg: [0.15, -1, 0.1], rightUpperLeg: [-0.55, 0, 0.85], rightLowerLeg: [-0.15, -1, 0.1] },
     hands: { left: 'Relaxed', right: 'Relaxed' }, ground: 0.56, support: ['Furniture', 'Chair', [0, 0, -0.1], 0] } },
   { name: 'Bent over a table', tags: [...F, 'table', 'explicit'], body: {
-    hips: [70, 180, 0], spine: [-10, 0, 0], neck: [-30, 0, 0], head: [-20, -40, 0], armsIn: 'world', legsIn: 'world',
-    arms: { leftUpperArm: [0.3, -0.75, -0.6], leftLowerArm: [0.05, -0.95, -0.3], rightUpperArm: [-0.3, -0.75, -0.6], rightLowerArm: [-0.05, -0.95, -0.3] },
+    hips: [70, 180, 0], spine: [-10, 0, 0], neck: [-30, 0, 0], head: [-20, -40, 0], legsIn: 'world',
+    // Forearms flat on the top, hands by the face.
+    ik: { leftHand: { at: 'support', off: [0.16, 0.035, 0.12], pole: [1, -0.4, -0.3] }, rightHand: { at: 'support', off: [-0.16, 0.035, 0.12], pole: [-1, -0.4, -0.3] } },
     legs: { leftUpperLeg: [0.15, -1, 0.15], leftLowerLeg: [0.05, -1, 0], rightUpperLeg: [-0.15, -1, 0.15], rightLowerLeg: [-0.05, -1, 0] },
-    hands: { left: 'Open flat', right: 'Open flat' }, feet: 'flat', support: ['Furniture', 'Table', [0, 0, -0.55], 0] } },
+    hands: { left: 'Open flat', right: 'Open flat' }, feet: 'flat', support: ['Furniture', 'Table', [0, 0, 0.5], 0], lean: true } },
   // =================================================================== explicit (female)
   ...(() => {
     const out = [];
@@ -413,7 +414,7 @@ export const ADULT = applyTouch([
       legs: { leftUpperLeg: [-0.18, -1, -0.12], leftLowerLeg: [-0.05, -1, 0], rightUpperLeg: [0.18, -1, -0.12], rightLowerLeg: [0.05, -1, 0] },
       ik: { leftHand: hand('hips', pel(tbH, BUTT), [-1, 0.5, 0]), rightHand: hand('hips', pel(tbH, mx(BUTT)), [1, 0.5, 0]) },
       wrist: { left: [10, 0], right: [10, 0] },
-      hands: { left: 'Spreading (fingers splayed, pressing)', right: 'Spreading (fingers splayed, pressing)' }, feet: 'flat', support: ['Furniture', 'Table', [0, 0, -0.5], 0] } });
+      hands: { left: 'Spreading (fingers splayed, pressing)', right: 'Spreading (fingers splayed, pressing)' }, feet: 'flat', support: ['Furniture', 'Table', [0, 0, 0.5], 0], lean: true } });
     return out;
   })(),
 

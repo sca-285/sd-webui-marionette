@@ -312,7 +312,8 @@
     const list = [...(editors[tab]?.values() || [])];
     const api = list.find((x) => x.autoSend());
     // Marionette Cast: the editor with Cast prompts writes them and the region map into the state box.
-    const cast = list.find((x) => x.hasCast?.());
+    const castBox = document.querySelector(`#marionette_cast_on_${tab} input[type=checkbox]`);
+    const cast = castBox?.checked ? list.find((x) => x.hasCast?.()) : null;
     if (!api && !cast) return;
     e.preventDefault();
     e.stopImmediatePropagation();

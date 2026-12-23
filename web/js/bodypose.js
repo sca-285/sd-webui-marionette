@@ -35,7 +35,9 @@
 //           When the hips are over the prop (seat, bed, crate to stand on), the
 //           body settles onto it: lowered or raised until it rests on the top
 //           without sinking in, whatever the body's proportions (settle: false
-//           keeps the given height; rest: 'feet' when standing on it). ik targets can use at: 'support' with off
+//           keeps the given height; rest: 'feet' when standing on it). The prop then
+//           slides clear of any side the body sinks into (clear: false keeps it);
+//           lean: true brings its top to the trunk (bent over a table). ik targets can use at: 'support' with off
 //           in the prop's frame from the centre of its top (hand on a table,
 //           foot on a step); they are solved once the body is in place.
 import * as THREE from 'three';
@@ -167,6 +169,131 @@ function settleShift(root, rig, shape, M, low, rest, maxUp = Infinity) {
     prev = dy;
   }
   return hi;
+}
+
+// Side contact: a wall, a backrest or the side of a crate the body sinks into.
+// The trunk, head and arms count (legs straddle, cross and tuck under seats on
+// purpose; hands and feet are put on props); the prop slides away (along the
+// face it is closest to, never up or down) until nothing is inside it. The
+// poses were placed for one body; this keeps them right for any other.
+const _tw = new THREE.Vector3(), _up = new THREE.Vector3(0, 1, 0);
+const SIDE_SKIP = /Hand|Thumb|Index|Middle|Ring|Little|Leg|Foot|Toe/;
+function sideSamples(root, inv, box) {
+  const out = [];
+  const v = new THREE.Vector3();
+  const near = box.clone().expandByScalar(0.3);
+  root.updateMatrixWorld(true);
+  root.traverse((o) => {
+    if (!o.isSkinnedMesh || !o.visible || o.userData.noBounds) return;
+    const pos = o.geometry.attributes.position, si = o.geometry.attributes.skinIndex, sw = o.geometry.attributes.skinWeight;
+    const bones = o.skeleton.bones;
+    for (let i = 0; i < pos.count; i += 3) {
+      let best = 0, w = -1;
+      for (let j = 0; j < 4; j++) { const x = comp(sw, i, j); if (x > w) { w = x; best = comp(si, i, j); } }
+      if (SIDE_SKIP.test(bones[best].name)) continue;
+      o.getVertexPosition(i, v);
+      o.localToWorld(v).applyMatrix4(inv);
+      if (near.containsPoint(v)) out.push(v.clone());
+    }
+  });
+  return out;
+}
+// Deepest point inside the prop under a side face: { depth, n } (n = the face's
+// outward normal, level, in the prop frame), or null.
+function sideDepth(shape, samples, shift, toward) {
+  let worst = null;
+  const p = new THREE.Vector3();
+  for (const s of samples) {
+    p.copy(s).sub(shift);
+    if (!shape.box.containsPoint(p)) continue;
+    let odd = 0;
+    for (let i = 0; i < 3; i++) {
+      _ray.set(p, RAYS[i]);
+      if (shape.bvh.raycast(_ray, THREE.DoubleSide).length % 2) odd++;
+      if (odd >= 2 || odd + (2 - i) < 2) break;
+    }
+    if (odd < 2) continue;
+    const hit = shape.bvh.closestPointToPoint(p, {});
+    const pos = shape.geo.attributes.position, idx = shape.geo.index, f = hit.faceIndex * 3;
+    _a.fromBufferAttribute(pos, idx.getX(f)); _b.fromBufferAttribute(pos, idx.getX(f + 1)); _c.fromBufferAttribute(pos, idx.getX(f + 2));
+    const n = _c.sub(_b).cross(_a.sub(_b)).setY(0);
+    if (n.lengthSq() < 1e-10 || Math.abs(_c.normalize().y) > 0.7) continue;
+    // Out through the face on the body's side (a point deep in a thin wall is
+    // nearer its far face, but the body came in from the near one).
+    n.normalize();
+    if (n.dot(_c.copy(toward).sub(p).setY(0)) < 0) n.negate();
+    _ray.set(p, n);
+    const exit = shape.bvh.raycastFirst(_ray, THREE.DoubleSide);
+    if (!exit) continue;
+    // Just under a top (a seat, a step) is the settle's business, not a side's.
+    _ray.set(p, _up);
+    const top = shape.bvh.raycastFirst(_ray, THREE.DoubleSide);
+    if (top && top.distance < exit.distance) continue;
+    if (!worst || exit.distance > worst.depth) worst = { depth: exit.distance, n };
+  }
+  return worst;
+}
+// Sitting: the seat reaches under the whole seat of the body. Returns how far
+// (prop frame) the prop must move backwards for the buttocks not to hang off
+// its back edge (bodies differ in how far the buttocks stand out).
+function coverSeat(root, rig, shape, M) {
+  const inv = M.clone().invert();
+  const back = new THREE.Vector3(0, 0, -1).applyQuaternion(rig.facing()).transformDirection(inv).setY(0).normalize();
+  const hipsL = wpos(rig.map.hips).applyMatrix4(inv);
+  const down = new THREE.Vector3(0, -1, 0), q = new THREE.Vector3();
+  _ray.set(q.copy(hipsL), down);
+  const seatHit = shape.bvh.raycastFirst(_ray, THREE.DoubleSide);
+  if (!seatHit) return null;
+  const seatY = seatHit.point.y;
+  // How far the seat reaches behind the hips, and where a backrest stands
+  // (anything rising from the seat: its opening is no place for the body).
+  let reach = 0, backD = Infinity;
+  for (let d = 0; d <= 0.6; d += 0.01) {
+    q.copy(hipsL).addScaledVector(back, d).setY(seatY + 0.005);
+    _ray.set(q, _up);
+    const up = shape.bvh.raycastFirst(_ray, THREE.DoubleSide);
+    if (up && up.distance < 0.6) { backD = d; break; }
+    _ray.set(q.setY(seatY + 0.03), down);
+    const h = shape.bvh.raycastFirst(_ray, THREE.DoubleSide);
+    if (!h || h.distance > 0.06) break;
+    reach = d;
+  }
+  const trunk = new Set(Object.entries(rig.map).filter(([k]) => /^(hips|spine\d*|chest)$/.test(k)).map(([, b]) => b));
+  let seatRear = -Infinity, backRear = -Infinity;
+  const v = new THREE.Vector3();
+  root.traverse((o) => {
+    if (!o.isSkinnedMesh || !o.visible || o.name !== 'body' && !o.userData.bodySkin) return;
+    const pos = o.geometry.attributes.position, si = o.geometry.attributes.skinIndex, sw = o.geometry.attributes.skinWeight;
+    for (let i = 0; i < pos.count; i += 3) {
+      let best = 0, w = -1;
+      for (let j = 0; j < 4; j++) { const x = comp(sw, i, j); if (x > w) { w = x; best = comp(si, i, j); } }
+      const bone = o.skeleton.bones[best];
+      if (!trunk.has(bone)) continue;
+      o.getVertexPosition(i, v);
+      o.localToWorld(v).applyMatrix4(inv);
+      if (v.y < seatY - 0.02 || v.y > seatY + 0.5) continue;
+      const r = v.clone().sub(hipsL).dot(back);
+      if (bone === rig.map.hips && v.y < seatY + 0.06) seatRear = Math.max(seatRear, r);
+      backRear = Math.max(backRear, r);
+    }
+  });
+  let need = -Infinity;
+  if (Number.isFinite(seatRear) && backD === Infinity) need = seatRear + 0.01 - reach;
+  if (backD < Infinity && Number.isFinite(backRear)) need = Math.max(need, backRear + 0.015 - backD);
+  return need > 0.003 ? back.multiplyScalar(need) : null; // the prop moves this far back
+}
+function clearSides(root, rig, shape, M) {
+  const inv = M.clone().invert();
+  const samples = sideSamples(root, inv, shape.box);
+  const toward = wpos(rig.map.hips).applyMatrix4(inv);
+  const shift = new THREE.Vector3();
+  for (let i = 0; i < 12; i++) {
+    const w = sideDepth(shape, samples, shift, _tw.copy(toward).sub(shift));
+    if (!w || w.depth < 0.003) break;
+    shift.addScaledVector(w.n, -(w.depth + 0.004));
+    if (shift.length() > 0.3) break;
+  }
+  return shift; // prop frame
 }
 
 export function applyBodyPose(rig, p, { root = null } = {}) {
@@ -301,6 +428,7 @@ export function applyBodyPose(rig, p, { root = null } = {}) {
 
   // Resting on a support prop, and limbs placed on it.
   const sup = p.support;
+  let placed = sup || null;
   const shape = sup && root ? supportShape(sup) : null;
   if (shape) {
     let M = supportFrame(rig, sup);
@@ -332,9 +460,41 @@ export function applyBodyPose(rig, p, { root = null } = {}) {
         if (!moved) break;
       }
     }
+    // Slide the prop clear of whatever sinks into its sides (a backrest, a wall).
+    // Then rest again: thighs that leaned on a backrest come down onto the seat.
+    for (let round = 0; p.clear !== false && round < 2; round++) {
+      M = supportFrame(rig, placed);
+      const shift = clearSides(root, rig, shape, M);
+      if ((p.settle ?? over) && p.rest !== 'feet') {
+        const c = coverSeat(root, rig, shape, M);
+        if (c) shift.add(c);
+      }
+      if (shift.lengthSq() < 1e-8) break;
+      // Back into the character's frame, where the support offset lives.
+      const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), D(sup[3] || 0));
+      const d = shift.applyQuaternion(q);
+      const o = placed[2] || [0, 0, 0];
+      placed = [sup[0], sup[1], [+(o[0] + d.x).toFixed(4), o[1] || 0, +(o[2] + d.z).toFixed(4)], sup[3] || 0];
+      if (!(p.settle ?? over)) break;
+      const maxUp = p.rest === 'feet' ? Infinity : Math.max(0, restHipsY + 0.03 - wpos(hips).y);
+      const dy = settleShift(root, rig, shape, supportFrame(rig, placed), lowestY(root) ?? 0, p.rest, maxUp);
+      if (Math.abs(dy) > 1e-4) setHipsY(wpos(hips).y + dy);
+    }
+    // Leaning over it (a table bent over): the top comes up or down to the trunk.
+    if (p.lean) {
+      M = supportFrame(rig, placed);
+      const inv = M.clone().invert(), b = shape.box;
+      const trunk = bodySamples(root, rig, inv, b, 0.6).filter((v) => v.x > b.min.x && v.x < b.max.x && v.z > b.min.z && v.z < b.max.z);
+      if (trunk.length) {
+        const low = Math.min(...trunk.map((v) => v.y));
+        const dy = THREE.MathUtils.clamp(low - b.max.y, -0.25, 0.15);
+        const o = placed[2] || [0, 0, 0];
+        placed = [placed[0], placed[1], [o[0] || 0, +((o[1] || 0) + dy).toFixed(4), o[2] || 0], placed[3] || 0];
+      }
+    }
     const tops = Object.entries(p.ik || {}).filter(([, t]) => t.at === 'support');
     if (tops.length) {
-      M = supportFrame(rig, sup);
+      M = supportFrame(rig, placed);
       const b = shape.box;
       const topC = new THREE.Vector3((b.min.x + b.max.x) / 2, b.max.y, (b.min.z + b.max.z) / 2);
       for (const [eff, t] of tops) {
@@ -352,7 +512,7 @@ export function applyBodyPose(rig, p, { root = null } = {}) {
       }
     }
   }
-  return { yaw, ground };
+  return { yaw, ground, support: placed };
 }
 
 export { HAND_SHAPES };

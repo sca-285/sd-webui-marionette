@@ -211,6 +211,20 @@ export function buildMannequin(opts = {}) {
     m.scale.set(...r);
     return attach(bone, m, c);
   };
+  // One smooth skinned tube through a bone chain (tail, hair tails, wing arms,
+  // penis): it bends at the joints instead of showing separate capsules.
+  // pts: world points (default: the chain's joints); radii per point.
+  const tube = (chain, radii, mat, { pts = null, startCap = true } = {}) => {
+    const P = pts || chain.map((n) => W(n));
+    const geo = tubeGeometry(P, radii, { startCap });
+    const bones = chain.slice(0, -1).map((n) => b[n]);
+    const mesh = new THREE.SkinnedMesh(geo, mat);
+    mesh.frustumCulled = false;
+    root.add(mesh);
+    update();
+    mesh.bind(new THREE.Skeleton(bones));
+    return mesh;
+  };
 
   // ---------------------------------------------------------------- body SDF
   const { shoulders: sh, pecs: pc, breasts: br, waist: wa, hips: hp, butt: bt, thighs: th, muscle: mu, belly: be } = o;
@@ -331,6 +345,63 @@ export function buildMannequin(opts = {}) {
   if (MESH) {
     crotch = meshSurf([0, 0.6, 0], [0, -1, 0]).point.y;
   }
+  // Paint on the skin: a thin skinned shell cut from the body's own surface
+  // (subdivided, a hair's breadth above it) and coloured from the skin's tone
+  // to `color` by cover(p) in 0..1, so areolae and pubic hair follow every
+  // curve and bend with the body instead of sitting on it as lumps.
+  // centre/reach bound the area; lift(w) raises covered parts (hair has body).
+  const skinPatch = (centre, reach, cover, color, { lift = () => 0, rough = 0.6, div = 4 } = {}) => {
+    const pos = meshGeo.attributes.position, nor = meshGeo.attributes.normal, idx = meshGeo.index;
+    const si = meshGeo.attributes.skinIndex, sw = meshGeo.attributes.skinWeight;
+    const C = V3(centre), base = skinMat.color, tint = new THREE.Color(color);
+    const out = { p: [], n: [], c: [], i: [], w: [] };
+    const A = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
+    const Nn = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
+    const p = new THREE.Vector3(), n = new THREE.Vector3(), col = new THREE.Color();
+    for (let t = 0; t < idx.count; t += 3) {
+      const v = [idx.getX(t), idx.getX(t + 1), idx.getX(t + 2)];
+      for (let k = 0; k < 3; k++) { A[k].fromBufferAttribute(pos, v[k]); Nn[k].fromBufferAttribute(nor, v[k]); }
+      if (A[0].distanceTo(C) > reach && A[1].distanceTo(C) > reach && A[2].distanceTo(C) > reach) continue;
+      const verts = [];
+      for (let i = 0; i <= div; i++) for (let j = 0; j <= div - i; j++) {
+        const u = i / div, w = j / div, x = 1 - u - w;
+        p.set(0, 0, 0).addScaledVector(A[0], x).addScaledVector(A[1], u).addScaledVector(A[2], w);
+        n.set(0, 0, 0).addScaledVector(Nn[0], x).addScaledVector(Nn[1], u).addScaledVector(Nn[2], w).normalize();
+        const c = Math.max(0, Math.min(1, cover(p)));
+        verts.push({ p: p.clone().addScaledVector(n, 0.0007 + lift(c)), n: n.clone(), c, src: v[x >= u && x >= w ? 0 : u >= w ? 1 : 2] });
+      }
+      const at = (i, j) => verts[i * (div + 1) - (i * (i - 1)) / 2 + j];
+      const tri = (a, b2, c2) => {
+        if (a.c <= 0 && b2.c <= 0 && c2.c <= 0) return;
+        for (const q of [a, b2, c2]) {
+          out.p.push(q.p.x, q.p.y, q.p.z); out.n.push(q.n.x, q.n.y, q.n.z);
+          col.copy(base).lerp(tint, q.c); out.c.push(col.r, col.g, col.b);
+          for (let k = 0; k < 4; k++) { out.i.push([si.getX, si.getY, si.getZ, si.getW][k].call(si, q.src)); out.w.push([sw.getX, sw.getY, sw.getZ, sw.getW][k].call(sw, q.src)); }
+        }
+      };
+      for (let i = 0; i < div; i++) for (let j = 0; j < div - i; j++) {
+        tri(at(i, j), at(i + 1, j), at(i, j + 1));
+        if (j < div - i - 1) tri(at(i + 1, j), at(i + 1, j + 1), at(i, j + 1));
+      }
+    }
+    if (!out.p.length) return null;
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(out.p, 3));
+    g.setAttribute('normal', new THREE.Float32BufferAttribute(out.n, 3));
+    g.setAttribute('color', new THREE.Float32BufferAttribute(out.c, 3));
+    g.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(out.i, 4));
+    g.setAttribute('skinWeight', new THREE.Float32BufferAttribute(out.w, 4));
+    const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: rough, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
+    const body = root.getObjectByName('body');
+    const m = new THREE.SkinnedMesh(g, mat);
+    m.frustumCulled = false;
+    m.userData.noBounds = true;
+    m.userData.shadedOnly = true; // paint: depth, normals and masks see the skin under it
+    root.add(m);
+    m.bind(body.skeleton, body.bindMatrix);
+    return m;
+  };
+
   // Heights tuned on the SDF body, moved onto the sculpted one by its crotch.
   const gy = (y) => (MESH ? y - 0.842 + crotch : y);
 
@@ -367,21 +438,29 @@ export function buildMannequin(opts = {}) {
 
   // ---------------------------------------------------------------- chest details
   if (o.nipples && MESH) {
-    // On the apex of each breast: the frontmost skin around where the base
-    // mesh has its breasts (a little below the upper chest joint).
+    // The areola is painted on the skin, the nipple sits on it. Its place: the
+    // furthest point of the chest towards front, a little out and down (where
+    // a breast or a pec points), which puts nipples ~20 cm apart.
     const P = shape.pos, cy = shape.joints.chest.y;
+    const D = new THREE.Vector3(0.35, -0.12, 1).normalize();
     for (const s of [1, -1]) {
-      let best = -1, bz = -1;
+      let best = -1, bv = -1e9;
       for (let i = 0; i < P.length / 3; i++) {
         const x = P[i * 3] * s, y = P[i * 3 + 1], z = P[i * 3 + 2];
-        if (x > 0.05 && x < 0.135 && y > cy - 0.1 && y < cy + 0.03 && z > bz) { bz = z; best = i; }
+        if (x < 0.04 || x > 0.15 || y < cy - 0.12 || y > cy + 0.03 || z < 0) continue;
+        const v = x * D.x + (y - cy) * D.y + z * D.z;
+        if (v > bv) { bv = v; best = i; }
       }
-      const hit = meshSurf([P[best * 3], P[best * 3 + 1] - 0.004 * br, 0], [0, 0, 1]);
-      const p = hit.point, n = hit.normal;
-      const ar = 0.011 + 0.008 * br, nr = 0.0038 + 0.0015 * br;
-      const areola = blob('chest', p.clone().addScaledVector(n, -0.0028), [ar, ar, 0.004], darkMat);
-      const nip = blob('chest', p.clone().addScaledVector(n, 0.001), [nr, nr, nr], darkMat);
-      for (const m of [areola, nip]) m.quaternion.premultiply(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), n));
+      const hit = meshSurf([P[best * 3], P[best * 3 + 1] - 0.003 * br, P[best * 3 + 2] - 0.05], [s * 0.3, -0.1, 1]);
+      const c = hit.point, n = hit.normal;
+      const ar = 0.012 + 0.009 * br, nr = 0.0034 + 0.0014 * br;
+      skinPatch(c, ar * 1.6, (q) => { const d = q.distanceTo(c) / ar; return d < 0.8 ? 1 : d > 1.15 ? 0 : 1 - (d - 0.8) / 0.35; }, darkMat.color);
+      // The nipple: a rounded bud standing on the areola.
+      const prof = [[0.001, -0.002], [1.05, -0.0015], [1.0, 0.25], [0.85, 0.6], [0.5, 0.9], [0.001, 1]]
+        .map(([x, y]) => new THREE.Vector2(x * nr, y * nr * 1.1 + (y < 0 ? y : 0)));
+      const nip = new THREE.Mesh(new THREE.LatheGeometry(prof, 18), darkMat);
+      nip.quaternion.setFromUnitVectors(Y, n);
+      attach('chest', nip, c.clone().addScaledVector(n, -0.0006));
     }
   } else if (o.nipples) {
     for (const s of [1, -1]) {
@@ -407,10 +486,24 @@ export function buildMannequin(opts = {}) {
   // A flat patch of hair on the skin of the mound (lying along it on the sculpted body).
   const pubic = (y, r) => {
     if (!MESH) return blob('hips', surfAt([0, y, 0], [0, 0, 1]).add(new THREE.Vector3(0, 0, -0.005)), r, hairMat);
-    const h = meshSurf([0, y, 0], [0, 0, 1]);
-    const m = blob('hips', h.point.clone().addScaledVector(h.normal, -0.006), [r[0], r[1] * 0.8, r[2]], hairMat);
-    m.quaternion.premultiply(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), h.normal));
-    return m;
+    // A soft inverted triangle on the mound: the top edge dips at the sides,
+    // the sides curve in, every edge thins out over 1.5-2 cm.
+    const top = y + r[1] * 0.9, bot = y - r[1] * 1.7, w0 = r[0] * 1.05;
+    const sm = (t) => { t = Math.min(1, Math.max(0, t)); return t * t * (3 - 2 * t); };
+    const cover = (q) => {
+      if (q.z < 0.02) return 0;
+      const xr = Math.abs(q.x) / w0;
+      const topY = top - 0.35 * r[1] * xr * xr;
+      const v = (topY - q.y) / (topY - bot);
+      if (v < -0.6 || v > 1.3) return 0;
+      const half = w0 * (1 - 0.82 * Math.pow(Math.max(0, v), 1.25)) + 0.003;
+      const side = sm((half - Math.abs(q.x)) / 0.016 + 0.5);
+      const upper = sm(v / 0.3 + 0.35);
+      const lower = sm((1.1 - v) / 0.35);
+      return 0.85 * side * upper * lower;
+    };
+    return skinPatch([0, y - r[1] * 0.3, meshSurf([0, y, 0], [0, 0, 1]).point.z], r[0] * 2.4, cover, hairMat.color,
+      { lift: (c) => 0.0012 * c, rough: 0.95 });
   };
   const extraKeys = [];
   if (o.genitals === 'male') {
@@ -419,28 +512,55 @@ export function buildMannequin(opts = {}) {
     const base = surfAt([0, gy(0.885), 0], [0, 0, 1]);
     base.z -= 0.006;
     const erect = !!o.erect;
-    const L = erect ? 0.12 + 0.07 * g : 0.065 + 0.035 * g;
+    const L = erect ? 0.12 + 0.07 * g : 0.07 + 0.035 * g;
     const r = erect ? 0.015 + 0.006 * g : 0.0135 + 0.004 * g;
-    const d1 = new THREE.Vector3(0, erect ? 0.32 : -1, erect ? 1 : 0.32).normalize();
-    const d2 = new THREE.Vector3(0, erect ? 0.45 : -1, erect ? 1 : 0.12).normalize();
+    // Flaccid: out of the mound a little forward, then hanging in front of the scrotum.
+    const d1 = new THREE.Vector3(0, erect ? 0.32 : -0.9, erect ? 1 : 0.46).normalize();
+    const d2 = new THREE.Vector3(0, erect ? 0.45 : -1, erect ? 1 : 0.13).normalize();
     mk('penis0', 'hips', ...base.clone().sub(hipsW).toArray());
-    mk('penis1', 'penis0', ...d1.clone().multiplyScalar(L * 0.5).toArray());
-    mk('penisTip', 'penis1', ...d2.clone().multiplyScalar(L * 0.5).toArray());
+    mk('penis1', 'penis0', ...d1.clone().multiplyScalar(L * (erect ? 0.5 : 0.35)).toArray());
+    mk('penisTip', 'penis1', ...d2.clone().multiplyScalar(L * (erect ? 0.5 : 0.65)).toArray());
     update();
     const gl = r * (erect ? 2.3 : 1.9);
     const glansBase = W('penisTip').addScaledVector(d2, -gl);
-    seg('penis0', W('penis0').addScaledVector(d1, -0.01), W('penis1'), r * 1.08, skinMat, r);
-    seg('penis1', W('penis1'), glansBase.clone().addScaledVector(d2, r * 0.4), r, skinMat, r * 0.97);
+    if (MESH) {
+      // One shaft from inside the body (no seam at the root) to under the glans.
+      tube(['penis0', 'penis0', 'penis1', 'penisTip'], [r * 0.7, r * 1.12, r * 1.02, r * 0.96], skinMat,
+        { pts: [W('penis0').add(new THREE.Vector3(0, 0.012, -0.045)), W('penis0').add(new THREE.Vector3(0, 0.002, -0.008)), W('penis1'), glansBase.clone().addScaledVector(d2, r * 0.5)] });
+    } else {
+      seg('penis0', W('penis0').addScaledVector(d1, -0.01), W('penis1'), r * 1.08, skinMat, r);
+      seg('penis1', W('penis1'), glansBase.clone().addScaledVector(d2, r * 0.4), r, skinMat, r * 0.97);
+    }
     const k = erect ? 1 : 0.93;
     const prof = [[0.92, 0], [1.08, 0.12], [1.1, 0.25], [1.0, 0.45], [0.8, 0.7], [0.45, 0.92], [0.001, 1]]
       .map(([x, y]) => new THREE.Vector2(x * r * k, y * gl));
-    const glans = new THREE.Mesh(new THREE.LatheGeometry(prof, HI ? 40 : 20), darkMat);
+    const glans = new THREE.Mesh(new THREE.LatheGeometry(prof, HI || MESH ? 40 : 20), darkMat);
     glans.quaternion.setFromUnitVectors(Y, d2);
     attach('penis1', glans, glansBase);
     const ss = 0.85 + 0.35 * g;
-    const sc = base.clone().add(new THREE.Vector3(0, -0.038 - (erect ? 0 : 0.008) - 0.01 * g, -0.016));
-    blob('hips', sc.clone().add(new THREE.Vector3(0, 0.008, 0)), [0.034 * ss, 0.03 * ss, 0.024 * ss], skinMat);
-    for (const s of [1, -1]) blob('hips', sc.clone().add(new THREE.Vector3(s * 0.016 * ss, 0, 0)), [0.02 * ss, 0.026 * ss, 0.021 * ss], skinMat);
+    if (MESH) {
+      // Scrotum: one soft pear, its neck inside the body, behind the shaft.
+      const h = (0.07 + (erect ? 0 : 0.008)) * ss;
+      const prof2 = [[0.001, 0], [0.45, 0.012], [0.78, 0.07], [0.96, 0.18], [1.0, 0.3], [0.93, 0.47], [0.76, 0.66], [0.56, 0.84], [0.4, 1]]
+        .map(([x, y]) => new THREE.Vector2(x * 0.028 * ss, y * h));
+      const sg = new THREE.LatheGeometry(prof2, 40);
+      sg.scale(1.15, 1, 0.92);
+      // A shallow seam down the middle, so it reads as two sides of one sac.
+      const pa = sg.attributes.position;
+      for (let i = 0; i < pa.count; i++) {
+        const x = pa.getX(i), y = pa.getY(i), z = pa.getZ(i);
+        const ax = Math.abs(x) / (0.028 * ss * 1.15);
+        if (y < h * 0.8) pa.setXYZ(i, x, y, z * (1 - 0.1 * Math.exp(-ax * ax * 40) * (z > 0 ? 1 : 0.4)));
+      }
+      sg.computeVertexNormals();
+      const sc = new THREE.Mesh(sg, skinMat);
+      sc.rotation.x = -0.18;
+      attach('hips', sc, base.clone().add(new THREE.Vector3(0, -h - 0.004, -0.028)));
+    } else {
+      const sc = base.clone().add(new THREE.Vector3(0, -0.038 - (erect ? 0 : 0.008) - 0.01 * g, -0.016));
+      blob('hips', sc.clone().add(new THREE.Vector3(0, 0.008, 0)), [0.034 * ss, 0.03 * ss, 0.024 * ss], skinMat);
+      for (const s of [1, -1]) blob('hips', sc.clone().add(new THREE.Vector3(s * 0.016 * ss, 0, 0)), [0.02 * ss, 0.026 * ss, 0.021 * ss], skinMat);
+    }
     if (o.pubic) pubic(base.y + 0.03, [0.05, 0.03, 0.009]);
     extraKeys.push(['penis0', 'penis1'], ['penis1', 'penisTip']);
   } else if (o.genitals === 'female') {
@@ -448,10 +568,31 @@ export function buildMannequin(opts = {}) {
     const top = surfAt([0, gy(0.868), 0], [0, 0, 1]);
     const bot = surfAt([0, gy(0.84), -0.01], [0, 0, 1]);
     const lr = 0.0085 * (0.8 + 0.4 * g);
-    for (const s of [1, -1]) {
-      seg('hips', top.clone().add(new THREE.Vector3(s * 0.0075, 0, -0.005)), bot.clone().add(new THREE.Vector3(s * 0.0075, 0.004, -0.007)), lr, skinMat);
+    if (MESH) {
+      // The sculpted body has the mound; the cleft is painted along the skin
+      // from the mound round under the crotch.
+      const ctr = new THREE.Vector3(0, top.y - 0.035, top.z - 0.07);
+      const arc = (x) => {
+        const pts = [];
+        for (let i = 0; i <= 5; i++) {
+          const a = THREE.MathUtils.degToRad(-4 + i * 12);
+          const d = new THREE.Vector3(0, -Math.sin(a), Math.cos(a));
+          pts.push(meshSurf([x, ctr.y, ctr.z], d.toArray()).point.addScaledVector(d, -0.004));
+        }
+        return pts;
+      };
+      const cleft = arc(0).map((q) => q.addScaledVector(new THREE.Vector3(0, 0, 1), 0.004));
+      skinPatch(cleft[3], 0.06, (q) => {
+        let d = 1e9;
+        for (let i = 0; i < cleft.length - 1; i++) d = Math.min(d, new THREE.Line3(cleft[i], cleft[i + 1]).closestPointToPoint(q, true, new THREE.Vector3()).distanceTo(q));
+        return 0.85 * Math.max(0, Math.min(1, (0.0035 - d) / 0.003)) * (q.y < cleft[0].y + 0.002 ? 1 : 0);
+      }, darkMat.color);
+    } else {
+      for (const s of [1, -1]) {
+        seg('hips', top.clone().add(new THREE.Vector3(s * 0.0075, 0, -0.005)), bot.clone().add(new THREE.Vector3(s * 0.0075, 0.004, -0.007)), lr, skinMat);
+      }
+      blob('hips', top.clone().add(new THREE.Vector3(0, 0.006, -0.002)), [0.006, 0.009, 0.005], skinMat);
     }
-    blob('hips', top.clone().add(new THREE.Vector3(0, 0.006, -0.002)), [0.006, 0.009, 0.005], skinMat);
     if (o.pubic) pubic(top.y + 0.025, [0.045, 0.028, 0.009]);
   }
 
@@ -472,17 +613,15 @@ export function buildMannequin(opts = {}) {
     b.head.add(new THREE.Mesh(hairGeo, hairMat));
     if (o.hair === 'ponytail') {
       const j = ['ponytail0', 'ponytail1', 'ponytail2', 'ponytailTip'];
-      const r = [0.032, 0.026, 0.018, 0.008];
-      blob('ponytail0', W('ponytail0'), [0.024, 0.024, 0.024], darkMat);
-      for (let i = 0; i < 3; i++) seg(j[i], W(j[i]), W(j[i + 1]), r[i], hairMat, r[i + 1]);
+      blob('ponytail0', W('ponytail0'), [0.022, 0.022, 0.016], darkMat);
+      tube(j, [0.022, 0.034, 0.024, 0.004], hairMat);
       extraKeys.push(['ponytail0', 'ponytail1'], ['ponytail1', 'ponytail2'], ['ponytail2', 'ponytailTip']);
     }
     if (o.hair === 'twintails') {
       for (const side of ['left', 'right']) {
         const j = [0, 1, 2, 'Tip'].map((i) => side + 'Twintail' + i);
-        const r = [0.028, 0.022, 0.015, 0.006];
-        blob(j[0], W(j[0]), [0.02, 0.02, 0.02], darkMat);
-        for (let i = 0; i < 3; i++) seg(j[i], W(j[i]), W(j[i + 1]), r[i], hairMat, r[i + 1]);
+        blob(j[0], W(j[0]), [0.018, 0.018, 0.018], darkMat);
+        tube(j, [0.019, 0.028, 0.019, 0.003], hairMat);
         for (let i = 0; i < 3; i++) extraKeys.push([j[i], j[i + 1]]);
       }
     }
@@ -500,10 +639,18 @@ export function buildMannequin(opts = {}) {
   if (o.wings !== 'none') {
     for (const [side, s] of [['left', 1], ['right', -1]]) {
       const j = [0, 1, 2, 'Tip'].map((i) => side + 'Wing' + i);
-      const r = [0.026, 0.02, 0.014, 0.008];
-      for (let i = 0; i < 3; i++) seg(j[i], W(j[i]), W(j[i + 1]), r[i], o.wings === 'bat' ? membraneMat : featherMat, r[i + 1]);
+      // Root on the shoulder blade, sunk a little into the back.
+      if (MESH) {
+        const c = W('chest');
+        const hit = meshSurf([s * 0.075, c.y + 0.1, 0], [0, 0, -1]).point;
+        b[j[0]].position.copy(b.chest.worldToLocal(hit.add(new THREE.Vector3(0, 0, 0.012))));
+        update();
+      }
+      const mat = o.wings === 'bat' ? membraneMat : featherMat;
+      const W0 = W(j[0]);
+      tube(j, [0.026, 0.02, 0.014, 0.006], mat, { pts: [W0.clone().add(new THREE.Vector3(-s * 0.02, 0, 0.02)), W(j[1]), W(j[2]), W(j[3])] });
       if (o.wings === 'feathered') buildFeathers(side, s, j, W, attach, featherMat);
-      else buildMembrane(side, s, j, b, W, seg, root, membraneMat);
+      else buildMembrane(side, s, j, b, W, tube, root, membraneMat, MESH ? meshSurf : null);
       for (let i = 0; i < 3; i++) extraKeys.push([j[i], j[i + 1]]);
     }
   }
@@ -511,11 +658,15 @@ export function buildMannequin(opts = {}) {
   // ---------------------------------------------------------------- tail
   if (o.tail) {
     const j = ['tail0', 'tail1', 'tail2', 'tail3', 'tail4', 'tailTip'];
-    const r = [0.036, 0.03, 0.024, 0.018, 0.012, 0.006];
-    for (let i = 0; i < 5; i++) {
-      seg(j[i], W(j[i]), W(j[i + 1]), r[i], skinMat, r[i + 1]);
-      extraKeys.push([j[i], j[i + 1]]);
+    if (MESH) { // from the sacrum, just under the skin
+      const hit = meshSurf([0, W('hips').y - 0.03, 0], [0, 0, -1]).point;
+      b.tail0.position.copy(b.hips.worldToLocal(hit.add(new THREE.Vector3(0, 0, 0.012))));
+      update();
     }
+    const P = j.map((n) => W(n));
+    P[0] = P[0].clone().add(new THREE.Vector3(0, 0.01, 0.025)); // start inside the body
+    tube(j, [0.034, 0.03, 0.024, 0.018, 0.012, 0.005], skinMat, { pts: P });
+    for (let i = 0; i < 5; i++) extraKeys.push([j[i], j[i + 1]]);
   }
 
   // ---------------------------------------------------------------- mapping
@@ -979,27 +1130,157 @@ function buildFeathers(side, s, j, W, attach, mat) {
   }
 }
 
-function buildMembrane(side, s, j, b, W, seg, root, mat) {
+// Bat wing membrane: three panels (body to fifth finger, between the fingers),
+// each a fine grid with a scalloped trailing edge and a little billow, skinned
+// with weights blended across the panel so it stretches smoothly when posed.
+function buildMembrane(side, s, j, b, W, tube, root, mat, surf) {
   const w2 = W(j[2]);
   const F = [[0.3, -0.03, 0.02], [0.22, -0.3, 0], [0.05, -0.42, -0.01]].map(([x, y, z]) => w2.clone().add(new THREE.Vector3(s * x, y, z)));
-  for (const f of F.slice(1)) seg(j[2], w2, f, 0.007, mat, 0.004);
-  const scallop = (a, c, k = 0.22) => a.clone().add(c).multiplyScalar(0.5).lerp(w2, k);
-  const B1 = new THREE.Vector3(s * 0.09, 1.3, -0.09), B2 = new THREE.Vector3(s * 0.085, 1.02, -0.075);
+  // finger struts
+  for (const f of F.slice(1)) {
+    const g = tubeGeometry([w2, w2.clone().lerp(f, 0.5), f], [0.008, 0.006, 0.003]);
+    const m = new THREE.Mesh(g, mat);
+    b[j[2]].attach(m);
+  }
   const W0 = W(j[0]), W1 = W(j[1]);
-  const M12 = scallop(F[0], F[1]), M23 = scallop(F[1], F[2]), M3B = F[2].clone().lerp(B2, 0.5).lerp(W1, 0.15);
-  // vertex: [position, bone]
-  const verts = [[B1, 'chest'], [B2, 'spine'], [W0, j[0]], [W1, j[1]], [w2, j[2]], [F[0], j[2]], [F[1], j[2]], [F[2], j[2]], [M12, j[2]], [M23, j[2]], [M3B, j[1]]];
-  const [iB1, iB2, iW0, iW1, iW2, iF1, iF2, iF3, iM12, iM23, iM3B] = verts.map((_, i) => i);
-  const tris = [iB1, iW0, iW1, iB1, iW1, iB2, iB2, iW1, iM3B, iW1, iF3, iM3B, iW1, iW2, iF3, iW2, iM23, iF3, iW2, iF2, iM23, iW2, iM12, iF2, iW2, iF1, iM12];
-  const boneList = [...new Set(verts.map((v) => v[1]))];
+  const C = W('chest'), Sp = W('spine');
+  let B1 = new THREE.Vector3(s * 0.09, C.y + 0.08, -0.09), B2 = new THREE.Vector3(s * 0.085, Sp.y - 0.02, -0.075);
+  if (surf) {
+    B1 = surf([s * 0.09, B1.y, 0], [0, 0, -1]).point.add(new THREE.Vector3(0, 0, 0.006));
+    B2 = surf([s * 0.1, B2.y, 0], [0, 0, -1]).point.add(new THREE.Vector3(0, 0, 0.006));
+  }
+  const bones = ['chest', 'spine', j[0], j[1], j[2]];
+  const one = (n) => bones.map((x) => (x === n ? 1 : 0));
+  const mix = (a, c, t) => a.map((v, k) => v + (c[k] - v) * t);
+  // A curve: points with bone weights, sampled by arc parameter.
+  const curve = (pts) => (t) => {
+    const n = pts.length - 1, f = Math.min(n - 1e-6, t * n), i = Math.floor(f), u = f - i;
+    return [pts[i][0].clone().lerp(pts[i + 1][0], u), mix(pts[i][1], pts[i + 1][1], u)];
+  };
+  const panels = [
+    [curve([[W0, one(j[0])], [B1, one('chest')], [B2, one('spine')]]), curve([[W0, one(j[0])], [W1, one(j[1])], [w2, one(j[2])], [F[2], one(j[2])]])],
+    [curve([[w2, one(j[2])], [F[2], one(j[2])]]), curve([[w2, one(j[2])], [F[1], one(j[2])]])],
+    [curve([[w2, one(j[2])], [F[1], one(j[2])]]), curve([[w2, one(j[2])], [F[0], one(j[2])]])],
+  ];
+  const NS = 14, NT = 16;
+  const pos = [], sk = [], sw = [], idx = [];
+  const back = new THREE.Vector3(0, 0, -1);
+  for (const [c1, c2] of panels) {
+    const base = pos.length / 3;
+    for (let a = 0; a <= NT; a++) {
+      const t = a / NT;
+      const [p1, w1] = c1(t), [p2, wb] = c2(t);
+      for (let k = 0; k <= NS; k++) {
+        const u = k / NS;
+        const p = p1.clone().lerp(p2, u);
+        // scallop: the trailing edge (t near 1) curves in towards the wrist / body
+        const sc = Math.sin(Math.PI * u) * t ** 3 * 0.28;
+        p.lerp(p1.clone().lerp(p2, 0.5).lerp(w2, 0.35), sc);
+        p.addScaledVector(back, Math.sin(Math.PI * u) * Math.sin(Math.PI * t) * 0.018); // billow
+        pos.push(p.x, p.y, p.z);
+        const wt = mix(w1, wb, u);
+        const order = wt.map((v, i) => [v, i]).sort((x, y) => y[0] - x[0]).slice(0, 4);
+        const sum = order.reduce((z, o) => z + o[0], 0) || 1;
+        sk.push(...order.map((o) => o[1]));
+        sw.push(...order.map((o) => o[0] / sum));
+      }
+    }
+    for (let a = 0; a < NT; a++) {
+      for (let k = 0; k < NS; k++) {
+        const i0 = base + a * (NS + 1) + k, i1 = i0 + 1, i2 = i0 + NS + 1, i3 = i2 + 1;
+        idx.push(i0, i2, i1, i1, i2, i3);
+      }
+    }
+  }
   const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.Float32BufferAttribute(verts.flatMap((v) => v[0].toArray()), 3));
-  geo.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(verts.flatMap((v) => [boneList.indexOf(v[1]), 0, 0, 0]), 4));
-  geo.setAttribute('skinWeight', new THREE.Float32BufferAttribute(verts.flatMap(() => [1, 0, 0, 0]), 4));
-  geo.setIndex(tris);
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(sk, 4));
+  geo.setAttribute('skinWeight', new THREE.Float32BufferAttribute(sw, 4));
+  geo.setIndex(idx);
   geo.computeVertexNormals();
   const mesh = new THREE.SkinnedMesh(geo, mat);
+  mesh.frustumCulled = false;
   root.add(mesh);
   root.updateMatrixWorld(true);
-  mesh.bind(new THREE.Skeleton(boneList.map((n) => b[n])));
+  mesh.bind(new THREE.Skeleton(bones.map((n) => b[n])));
+}
+
+// Smooth tube through points (Catmull-Rom), radius per point, rounded tip and
+// (optionally) start. skinIndex k = the segment's bone (point k to k+1), blended
+// across each joint; skinWeight sums to 1.
+export function tubeGeometry(P, radii, { startCap = true, radial = 20, perSeg = 10 } = {}) {
+  const n = P.length;
+  const curve = new THREE.CatmullRomCurve3(P, false, 'centripetal');
+  const steps = (n - 1) * perSeg;
+  const frames = curve.computeFrenetFrames(steps, false);
+  const rad = (u) => { // u in [0, n-1], smooth between point radii
+    const i = Math.min(n - 2, Math.floor(u)), f = u - i, t = f * f * (3 - 2 * f);
+    return radii[i] + (radii[i + 1] - radii[i]) * t;
+  };
+  const pos = [], sk = [], sw = [], idx = [];
+  const ring = (c, N, B, r, u) => {
+    for (let k = 0; k < radial; k++) {
+      const a = (k / radial) * Math.PI * 2;
+      const v = N.clone().multiplyScalar(Math.cos(a) * r).addScaledVector(B, Math.sin(a) * r).add(c);
+      pos.push(v.x, v.y, v.z);
+      // bone weights
+      let b0 = Math.min(n - 2, Math.floor(u)), w0 = 1, b1 = b0, w1 = 0;
+      const kj = Math.round(u);
+      if (kj >= 1 && kj <= n - 2 && Math.abs(u - kj) < 0.35) {
+        const t = (u - kj) / 0.35, h = 0.5 + 0.5 * t * (1.5 - 0.5 * t * t);
+        b0 = kj - 1; b1 = kj; w0 = 1 - h; w1 = h;
+      }
+      sk.push(b0, b1, 0, 0);
+      sw.push(w0, w1, 0, 0);
+    }
+  };
+  const rings = [];
+  // start cap rings
+  const T0 = frames.tangents[0], N0 = frames.normals[0], B0 = frames.binormals[0];
+  if (startCap) {
+    for (let c = 4; c >= 1; c--) {
+      const a = (c / 5) * Math.PI / 2;
+      ring(P[0].clone().addScaledVector(T0, -Math.sin(a) * radii[0]), N0, B0, Math.max(1e-4, Math.cos(a) * radii[0]), 0);
+      rings.push(1);
+    }
+  }
+  for (let i = 0; i <= steps; i++) {
+    const t = i / steps, u = t * (n - 1);
+    ring(curve.getPointAt(t), frames.normals[i], frames.binormals[i], Math.max(1e-4, rad(u)), u);
+    rings.push(1);
+  }
+  const Te = frames.tangents[steps], Ne = frames.normals[steps], Be = frames.binormals[steps];
+  for (let c = 1; c <= 4; c++) {
+    const a = (c / 5) * Math.PI / 2;
+    ring(P[n - 1].clone().addScaledVector(Te, Math.sin(a) * radii[n - 1]), Ne, Be, Math.max(1e-4, Math.cos(a) * radii[n - 1]), n - 1);
+    rings.push(1);
+  }
+  const R = rings.length;
+  for (let r = 0; r < R - 1; r++) {
+    for (let k = 0; k < radial; k++) {
+      const a = r * radial + k, c = r * radial + ((k + 1) % radial), d = a + radial, e = c + radial;
+      idx.push(a, d, c, c, d, e);
+    }
+  }
+  // close both ends with a fan to the end points
+  const tip = pos.length / 3;
+  const te = P[n - 1].clone().addScaledVector(Te, radii[n - 1]);
+  pos.push(te.x, te.y, te.z); sk.push(n - 2, 0, 0, 0); sw.push(1, 0, 0, 0);
+  for (let k = 0; k < radial; k++) idx.push((R - 1) * radial + k, tip, (R - 1) * radial + ((k + 1) % radial));
+  if (startCap) {
+    const st = pos.length / 3;
+    const ts = P[0].clone().addScaledVector(T0, -radii[0]);
+    pos.push(ts.x, ts.y, ts.z); sk.push(0, 0, 0, 0); sw.push(1, 0, 0, 0);
+    for (let k = 0; k < radial; k++) idx.push(k, (k + 1) % radial, st);
+  }
+  // Rings run N -> B (counter-clockwise about the tangent): flip every
+  // triangle so the faces look outwards.
+  for (let t = 0; t < idx.length; t += 3) { const x = idx[t + 1]; idx[t + 1] = idx[t + 2]; idx[t + 2] = x; }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(sk, 4));
+  geo.setAttribute('skinWeight', new THREE.Float32BufferAttribute(sw, 4));
+  geo.setIndex(idx);
+  geo.computeVertexNormals();
+  return geo;
 }

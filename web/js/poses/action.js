@@ -70,8 +70,11 @@ export const ACTION = [
     hands: F } },
   { name: 'Knee strike', tags: ['muay thai', 'knee', 'fight'], body: {
     hips: [-20, 0, 0], spine: [20, 0, 0], head: [15, 0, 0],
-    shoulders: { left: [10, 20], right: [10, 20] },
-    arms: { leftUpperArm: [0.2, 0.3, 0.95], leftLowerArm: [-0.2, -0.6, 0.75], rightUpperArm: [-0.2, 0.3, 0.95], rightLowerArm: [0.2, -0.6, 0.75] },
+    // The clinch: elbows in front of the chest, forearms up, hands cupped at
+    // head height pulling an opponent's head down onto the knee.
+    shoulders: { left: [5, 10], right: [5, 10] },
+    arms: { leftUpperArm: [0.25, -0.35, 0.9], leftLowerArm: [-0.1, 0.55, 0.83], rightUpperArm: [-0.25, -0.35, 0.9], rightLowerArm: [0.1, 0.55, 0.83] },
+    wrist: { left: [-25, 0], right: [-25, 0] },
     legs: { rightUpperLeg: [-0.05, 0.45, 0.9], rightLowerLeg: [0, -0.6, 0.15], rightFoot: [0, -0.6, -0.8], leftUpperLeg: [0.06, -1, -0.15], leftLowerLeg: [0.02, -1, -0.05] },
     hands: { left: 'Grab (C-shape)', right: 'Grab (C-shape)' } } },
   { name: 'Elbow strike', tags: ['muay thai', 'elbow', 'fight'], body: {

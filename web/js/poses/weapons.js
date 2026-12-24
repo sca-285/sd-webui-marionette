@@ -138,12 +138,15 @@ export const WEAPONS = [
     legs: { leftUpperLeg: [0.1, -0.5, 0.85], leftLowerLeg: [0.02, -1, 0.1], rightUpperLeg: [-0.2, -0.65, -0.75], rightLowerLeg: [-0.05, -0.5, -0.85] },
   }, { grip: { right: { y: [0.1, 0.08, 1], z: [0, -1, 0] } }, reach: [{ side: 'left' }] }),
   W('Spear · braced, kneeling', ['spear', 'polearm', 'two-handed', 'still', 'kneel'], ['Staves & polearms', 'Spear'], {
-    hips: [15, -15, 0], spine: [8, -10, 0], head: [-10, 20, 0],
+    hips: [15, -15, 0], spine: [22, -10, 0], head: [-22, 20, 0],
     armsIn: 'world',
     arms: { rightUpperArm: [-0.3, -0.9, -0.2], rightLowerArm: [0.2, -0.4, 0.9], leftUpperArm: [0.2, -0.45, 0.85], leftLowerArm: [-0.05, 0.1, 1] },
     legs: { leftUpperLeg: [0.12, -0.15, 1], leftLowerLeg: [0.02, -1, 0.05], rightUpperLeg: [-0.12, -1, 0.05], rightLowerLeg: [-0.03, -0.05, -1] },
     feet: 'free',
-  }, { grip: { right: { y: [0, 0.4, 0.92], z: [0, -0.92, 0.4] } }, reach: [{ side: 'left' }] }),
+  }, { grip: { right: { y: [0, 0.4, 0.92], z: [0, -0.92, 0.4] } },
+    // The front hand a third of a metre up the shaft, the chest leaning over
+    // it: further is out of reach kneeling.
+    reach: [{ side: 'left', at: [0, 0.34, 0], pole: [0.5, -1, 0] }] }),
   W('Spear · javelin throw', ['spear', 'polearm', 'action', 'throw'], ['Staves & polearms', 'Spear'], {
     hips: [-8, -40, 0], spine: [-12, -30, 0], head: [0, 60, 0],
     arms: { rightUpperArm: [-0.8, 0.4, -0.4], rightLowerArm: [-0.1, 0.95, -0.25], leftUpperArm: [0.5, 0.15, 0.85], leftLowerArm: [0.35, 0.3, 0.9] },
@@ -166,9 +169,9 @@ export const WEAPONS = [
   W('Long axe · two-handed swing', ['axe', 'two-handed', 'action'], ['Axes', 'Long axe'], {
     hips: [-5, -40, 0], spine: [-10, -35, 8], head: [5, 45, 0],
     armsIn: 'world',
-    arms: { rightUpperArm: [-0.45, 0.2, -0.85], rightLowerArm: [-0.2, 0.75, -0.6], leftUpperArm: [-0.35, -0.2, 0.9], leftLowerArm: [-0.85, 0.4, 0.3] },
+    arms: { rightUpperArm: [-0.6, 0.2, -0.3], rightLowerArm: [-0.1, 0.85, 0.1], leftUpperArm: [-0.35, -0.2, 0.9], leftLowerArm: [-0.85, 0.4, 0.3] },
     legs: { leftUpperLeg: [0.25, -0.88, 0.4], leftLowerLeg: [0.05, -1, 0.05], rightUpperLeg: [-0.25, -0.92, -0.3], rightLowerLeg: [-0.05, -0.85, -0.5] },
-  }, { grip: { right: { y: [-0.6, 0.75, -0.3], z: [-0.4, -0.2, 0.9] } }, reach: [{ side: 'left' }] }),
+  }, { grip: { right: { y: [-0.6, 0.75, -0.3], z: [-0.4, -0.2, 0.9] } }, reach: [{ side: 'left', at: [0, -0.3, 0], pole: [0.2, -0.6, 1] }] }),
   W('Dual hatchets · berserker roar', ['axe', 'hatchet', 'dual', 'action'], ['Axes', 'Dual hatchets'], {
     hips: [-6, 0, 0], spine: [-18, 0, 0], neck: [-15, 0, 0], head: [-20, 0, 0],
     arms: { rightUpperArm: [-0.9, 0.35, -0.1], rightLowerArm: [-0.2, 0.95, 0.15], leftUpperArm: [0.9, 0.35, -0.1], leftLowerArm: [0.2, 0.95, 0.15] },
@@ -180,20 +183,20 @@ export const WEAPONS = [
     armsIn: 'world',
     arms: { leftUpperArm: [1, 0.1, 0.02], leftLowerArm: [1, 0.1, 0.02], rightUpperArm: [0.6, 0.12, -0.2], rightLowerArm: [0.95, 0.15, 0.1] },
     legs: { leftUpperLeg: [0.22, -1, 0.02], leftLowerLeg: [0.05, -1, 0], rightUpperLeg: [-0.22, -1, 0.02], rightLowerLeg: [-0.05, -1, 0] },
-  }, { grip: { left: { y: [0, 1, 0.05], z: [1, 0, 0] } }, draw: { bow: 'left', pole: [-0.65, 0.1, -0.75] }, hold: { right: { r: [90, 0, 0] } } }),
+  }, { grip: { left: { y: [0, 1, 0.05], z: [1, 0, 0] } }, draw: { bow: 'left' }, hold: { right: { r: [90, 0, 0] } } }),
   W('Bow · drawing, kneeling', ['bow', 'archer', 'action', 'kneel'], ['Bows', 'Bow + arrow (drawn)'], {
     hips: [5, 15, 0], spine: [0, 10, -3], neck: [0, 30, 0], head: [5, 40, 0],
     armsIn: 'world',
     arms: { leftUpperArm: [1, 0.15, 0.05], leftLowerArm: [1, 0.15, 0.05], rightUpperArm: [0.6, 0.15, -0.2], rightLowerArm: [0.95, 0.2, 0.1] },
     legs: { leftUpperLeg: [0.25, -0.15, 0.95], leftLowerLeg: [0.05, -1, 0.05], rightUpperLeg: [-0.15, -1, -0.05], rightLowerLeg: [-0.03, -0.05, -1] },
     feet: 'free',
-  }, { grip: { left: { y: [0, 1, 0.05], z: [1, 0.1, 0] } }, draw: { bow: 'left', pole: [-0.65, 0.1, -0.75] }, hold: { right: { r: [90, 0, 0] } } }),
+  }, { grip: { left: { y: [0, 1, 0.05], z: [1, 0.1, 0] } }, draw: { bow: 'left' }, hold: { right: { r: [90, 0, 0] } } }),
   W('Bow · aiming into the sky', ['bow', 'archer', 'action'], ['Bows', 'Bow + arrow (drawn)'], {
-    hips: [-5, 10, 0], spine: [-15, 10, -5], neck: [-15, 25, 0], head: [-20, 30, 0],
+    hips: [-5, 10, 0], spine: [-15, 10, -5], neck: [-5, 30, 0], head: [-15, 45, 0],
     armsIn: 'world',
     arms: { leftUpperArm: [0.7, 0.7, 0.05], leftLowerArm: [0.7, 0.72, 0.05], rightUpperArm: [0.55, 0.45, -0.3], rightLowerArm: [0.75, 0.65, 0.05] },
     legs: { leftUpperLeg: [0.25, -1, 0.05], leftLowerLeg: [0.05, -1, 0], rightUpperLeg: [-0.22, -1, -0.05], rightLowerLeg: [-0.05, -1, -0.05] },
-  }, { grip: { left: { y: [-0.7, 0.7, 0.05], z: [0.7, 0.7, 0] } }, draw: { bow: 'left', pole: [-0.65, 0.1, -0.75] }, hold: { right: { r: [90, 0, 0] } } }),
+  }, { grip: { left: { y: [-0.7, 0.7, 0.05], z: [0.7, 0.7, 0] } }, draw: { bow: 'left' }, hold: { right: { r: [90, 0, 0] } } }),
   W('Bow · relaxed, quiver on back', ['bow', 'archer', 'still', 'rest'], ['Bows', 'Bow + quiver'], {
     hips: [0, 0, 5], spine: [3, 0, -3], head: [5, -15, 0],
     arms: { leftUpperArm: [0.3, -1, 0.1], leftLowerArm: [0.15, -0.6, 0.8], rightUpperArm: [-0.2, -1, -0.05], rightLowerArm: [-0.1, -1, 0.1] },
@@ -323,8 +326,12 @@ export const WEAPONS = [
     spine: [4, 0, 0], head: [6, 0, 0],
     arms: { rightUpperArm: [-0.15, -0.6, 0.75], rightLowerArm: [0.3, 0, 0.95], leftUpperArm: [0.15, -0.6, 0.75], leftLowerArm: [-0.3, 0, 0.95] },
     legs: { leftUpperLeg: [0.16, -1, 0.02], leftLowerLeg: [0.03, -1, 0], rightUpperLeg: [-0.16, -1, 0.02], rightLowerLeg: [-0.03, -1, 0] },
-  }, { mount: { side: 'right', at: 'hips', off: [0, -0.93, 0.95], point: [0, 1.45, 0], aim: [0, 0.57, 0.82], up: [0, -0.82, 0.57], pole: [-0.6, -0.3, -0.5] },
-    reach: [{ side: 'left', at: [0.0, -0.15, 0.0], axis: 'cup', r: 0.036, pole: [0.6, -0.3, -0.5] }] }),
+  }, { // Planted: the tip driven a hand's span into the ground 0.6 m ahead, the
+    // blade leaning back so the grip comes to the lower chest, a forearm's
+    // length in front of it (the blade is too long to stand on its point).
+    mount: { side: 'right', at: 'hips', off: [0, -1.18, 0.6], point: [0, 1.45, 0], aim: [0, 0.207, 0.979], up: [0, -0.979, 0.207], pole: [-0.6, -0.3, -0.5] },
+    // The left hand closes round the grip above the right, by the pommel.
+    reach: [{ side: 'left', at: [0.0, -0.105, 0.0], style: 'fist', r: 0.018, pole: [0.6, -0.3, -0.5] }] }),
   W('Katana · blade on the shoulder', ['katana', 'sword', 'idle', 'still', 'rest'], ['Blades', 'Katana'], {
     hips: [0, -10, 5], spine: [0, 6, -3], head: [4, 14, 4],
     legs: { rightUpperLeg: [-0.14, -1, 0.04], rightLowerLeg: [0, -1, -0.02], leftUpperLeg: [0.05, -1, 0.1], leftLowerLeg: [0, -1, 0.06] },
@@ -375,7 +382,7 @@ export const WEAPONS = [
   }, { grip: { right: { y: [0, -1, 0.15], z: [0, 0.15, 1] } } }),
   W('Bow · arrow nocked, low ready', ['bow', 'archer', 'idle', 'still', 'ready'], ['Bows', 'Bow + arrow'], {
     hips: [0, 10, 0], spine: [3, 10, 0], neck: [0, 20, 0], head: [8, 30, 0],
-    arms: { leftUpperArm: [0.45, -0.75, 0.45], leftLowerArm: [0.35, -0.4, 0.85] },
+    arms: { leftUpperArm: [0.2, -0.65, 0.7], leftLowerArm: [-0.05, -0.3, 0.95] },
     legs: { leftUpperLeg: [0.2, -1, 0.02], leftLowerLeg: [0.05, -1, 0], rightUpperLeg: [-0.2, -1, 0.02], rightLowerLeg: [-0.05, -1, 0] },
   }, { grip: { left: { y: [0.35, 0.6, 0.72], z: [0.55, -0.7, 0.45] } }, hold: { right: { r: [90, 0, 0] } },
     reach: [{ side: 'right', from: 'left', at: [0, 0.0, -0.16], axis: 'z', shape: { T: [25, 35, 30, 0, 55], I: [10, 70, 55, 0], M: [10, 75, 60, 0], R: [15, 75, 60, 0], L: [70, 90, 65, 0] }, pole: [-0.6, -1, -0.3] }] }),

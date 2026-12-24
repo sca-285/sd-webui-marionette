@@ -19,7 +19,7 @@ export const PROPS = [
   P('Phone call', ['phone', 'call'], ['Handheld', 'Phone'], {
     hips: [0, 0, -5], spine: [0, 0, 4], head: [5, -10, 8],
     arms: { rightUpperArm: [-0.25, -0.7, 0.3], rightLowerArm: [0.25, 0.95, -0.05], leftUpperArm: [0.2, -1, 0.2], leftLowerArm: [-0.4, -0.2, 0.85] },
-    ik: { rightHand: { at: 'head', off: [-0.1, 0.0, 0.0], pole: [-0.6, -1, 0] } },
+    ik: { rightHand: { at: 'head', off: [-0.09, 0.08, 0.0], pole: [-0.6, -1, 0] } },
     legs: { leftUpperLeg: [0.02, -1, 0.04], leftLowerLeg: [0, -1, 0], rightUpperLeg: [-0.14, -1, 0.06], rightLowerLeg: [-0.02, -1, 0.06] },
     hands: { left: 'Relaxed (soft)' },
   }, { grip: { right: { y: [0, 1, 0.3], z: [0.3, -0.1, 1] } } }),

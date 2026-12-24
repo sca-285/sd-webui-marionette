@@ -6,6 +6,9 @@ import * as THREE from 'three';
 import { LIBRARY } from './library.js';
 import { slotFrame, orientGrip, reachGrip, closeHand, gripRadius } from './grip.js';
 import { applyBodyPose } from './bodypose.js';
+import { clearArms, fitArm, applyArmFix } from './clearance.js';
+import { ARM_FIXES } from './armfixes.js';
+import { WEAPON_FIXES } from './weaponfixes.js';
 import { setHandShape, HAND_SHAPES } from './handshapes.js';
 
 const other = (s) => (s === 'left' ? 'right' : 'left');
@@ -79,11 +82,16 @@ export function applyEntry(rig, e, { root = null, HAND_PRESETS = {}, POSE_PRESET
   const swapSide = (s) => (e.swap ? other(s) : s);
   const closing = [];
   const shaped = new Set();
+  // Baked per pose (tools/poses/bake_weapon_fixes.js): how far the mounted
+  // prop moves forward, hands and all, and which way the elbows point, so
+  // that arms on a held weapon stay out of the trunk.
+  const wf = globalThis.__marionetteWeaponTry || (!globalThis.__marionetteNoFix && WEAPON_FIXES[e.id]) || {};
   for (const [s, g] of Object.entries(e.grip || {})) orientGrip(rig, swapSide(s), W(g.y), g.z ? W(g.z) : null);
 
   if (e.mount) {
     const m = e.mount, side = swapSide(m.side || 'right'), h = bySlot[side];
     const A = anchorPoint(rig, { ...m, off: m.off && mirrorV(m.off) }, yaw);
+    if (A && wf.push) A.add(new THREE.Vector3(0, 0, wf.push).applyQuaternion(yaw));
     if (h && A) {
       const z = W(m.aim || [0, 0, 1]);
       const y = W(m.up || [0, 1, 0]).addScaledVector(z, -W(m.up || [0, 1, 0]).dot(z)).normalize();
@@ -95,13 +103,14 @@ export function applyEntry(rig, e, { root = null, HAND_PRESETS = {}, POSE_PRESET
       const g = prop.clone().multiply(offsetMatrix(h.o).invert());
       const gx = new THREE.Vector3(), gy = new THREE.Vector3(), gz = new THREE.Vector3();
       g.extractBasis(gx, gy, gz);
-      reachGrip(rig, side, new THREE.Vector3().setFromMatrixPosition(g), gy, gz, elbowPole(rig, side, m.pole && mirrorV(m.pole), yaw));
+      const mp = wf.mountPole || m.pole;
+      reachGrip(rig, side, new THREE.Vector3().setFromMatrixPosition(g), gy, gz, elbowPole(rig, side, mp && mirrorV(mp), yaw));
     }
   }
 
   if (e.draw) {
     const d = e.draw, bowSide = swapSide(d.bow || 'left'), hand = other(bowSide), h = bySlot[bowSide];
-    const A = anchorPoint(rig, { at: 'head', local: [-0.035, -0.05, 0.07], ...d.anchor, ...(d.anchor?.local && e.swap ? { local: mirrorV(d.anchor.local) } : {}) }, yaw);
+    const A = anchorPoint(rig, { at: 'head', local: [-0.08, -0.06, 0.05], ...d.anchor, ...(d.anchor?.local && e.swap ? { local: mirrorV(d.anchor.local) } : {}) }, yaw);
     if (h && A) {
       for (let i = 0; i < 2; i++) {
         // The arrow runs from the anchor through the bow grip; the bow stands
@@ -117,7 +126,13 @@ export function applyEntry(rig, e, { root = null, HAND_PRESETS = {}, POSE_PRESET
       const up = new THREE.Vector3(0, 1, 0).addScaledVector(aim, -aim.y).normalize();
       // Draw hand: fingers hooked on the (vertical) string, knuckles to the bow,
       // forearm in line with the arrow, elbow back along it.
-      const pole = A.clone().addScaledVector(aim, -0.6).add(new THREE.Vector3(0, 0.08, 0));
+      // The draw shoulder sits almost on the arrow line, so a pole on that
+      // line leaves the bend plane loose (the elbow flipped up and the upper
+      // arm wrung round). Put it behind the shoulder along the arrow and a
+      // little towards the back, level: the arm folds flat, elbow back.
+      const back = new THREE.Vector3(0, 0, -1).applyQuaternion(yaw);
+      back.addScaledVector(aim, -back.dot(aim)).setY(0).normalize();
+      const pole = wpos(rig.map[hand + 'UpperArm']).addScaledVector(aim, -0.4).addScaledVector(back, 0.2);
       reachGrip(rig, hand, A, up, aim, d.pole ? elbowPole(rig, hand, mirrorV(d.pole), yaw) : pole, { free: true });
       setHandShape(rig, hand, d.shape || { T: [25, 35, 30, 0, 55], I: [10, 70, 55, 0], M: [10, 75, 60, 0], R: [15, 75, 60, 0], L: [70, 90, 65, 0] });
       shaped.add(hand);
@@ -125,8 +140,8 @@ export function applyEntry(rig, e, { root = null, HAND_PRESETS = {}, POSE_PRESET
   }
 
   for (const h of held) if (h.slot !== 'back' && !shaped.has(h.slot)) closing.push([h.slot, h.poly.grip?.style || 'fist', gripRadius(h.poly)]);
-  for (const r0 of e.reach || []) {
-    const r = { ...r0, side: swapSide(r0.side), from: r0.from && swapSide(r0.from) };
+  for (const [ri, r0] of (e.reach || []).entries()) {
+    const r = { ...r0, ...(wf.reachPoles?.[ri] ? { pole: wf.reachPoles[ri] } : {}), side: swapSide(r0.side), from: r0.from && swapSide(r0.from) };
     const from = r.from || other(r.side);
     const h = bySlot[from];
     if (!h) continue;
@@ -152,6 +167,46 @@ export function applyEntry(rig, e, { root = null, HAND_PRESETS = {}, POSE_PRESET
     else closing.push([r.side, r.style || 'support', r.r || 0.02]);
   }
   for (const [side, style, rad] of closing) closeHand(rig, side, style, rad);
+  // Arms out of the trunk and head, for this body. Hands that hold or reach
+  // for a prop keep their grip (clear: false keeps every arm as written).
+  if (root && e.clear !== false && e.body?.clear !== false && !globalThis.__marionetteNoClear) {
+    const busy = new Set(held.map((h) => h.slot));
+    for (const r of e.reach || []) busy.add(swapSide(r.side));
+    if (e.mount) busy.add('left').add('right');
+    if (e.draw) busy.add('left').add('right');
+    const sides = ['left', 'right'].filter((s) => !busy.has(s));
+    // A hand the pose sets on the body (hips, chest, head, a leg) keeps its
+    // place; one set on the other arm (crossed arms) moves with that arm.
+    const placedOn = (e, sd) => {
+      const t = e.body?.ik?.[sd + 'Hand'] || e.ik?.[sd + 'Hand'];
+      return !!t && !/(UpperArm|LowerArm|Hand)$/.test(t.at || '');
+    };
+    if (globalThis.__marionetteBake) {
+      // tools/poses/bake_arm_fixes.js: fit each free arm (twice round, each
+      // arm seeing the other where it ended up) and hand the result over.
+      const qs = Object.fromEntries(sides.flatMap((sd) => [sd + 'UpperArm', sd + 'LowerArm']).map((k) => [k, rig.map[k].quaternion.clone()]));
+      const fits = {};
+      const at0 = Object.fromEntries(sides.map((sd) => [sd, [rig.map[sd + 'Hand'].getWorldPosition(new THREE.Vector3()), rig.map[sd + 'LowerArm'].getWorldPosition(new THREE.Vector3())]]));
+      for (const sd of [...sides, ...sides]) { const f = fitArm(rig, root, sd, { placed: placedOn(e, sd), hand0: at0[sd][0], elbow0: at0[sd][1] }); if (f) fits[sd] = { ...(fits[sd] || {}), ...f, before: fits[sd]?.before ?? f.before }; }
+      const out = {};
+      for (const sd of sides) {
+        const u = rig.map[sd + 'UpperArm'].quaternion.clone().multiply(qs[sd + 'UpperArm'].clone().invert());
+        const l = rig.map[sd + 'LowerArm'].quaternion.clone().multiply(qs[sd + 'LowerArm'].clone().invert());
+        if (fits[sd]) out[sd] = { up: u.toArray().map((x) => +x.toFixed(5)), lo: l.toArray().map((x) => +x.toFixed(5)), before: fits[sd].before, after: fits[sd].after };
+      }
+      globalThis.__marionetteBakeOut = out;
+    } else if (sides.length) {
+      // The library's fixes, worked out once on the neutral body
+      // (tools/poses/bake_arm_fixes.js), then a small nudge for this body.
+      // A fitted arm is left as fitted: the run-time nudge only knows depth,
+      // and would undo what the fit kept (a hand on the body, arms crossed in
+      // front rather than swung round the side).
+      const fix = !globalThis.__marionetteNoFix && ARM_FIXES[e.id];
+      if (fix) applyArmFix(rig, fix);
+      const free = sides.filter((sd) => !fix?.[sd]);
+      if (free.length) clearArms(rig, root, { sides: free });
+    }
+  }
   // Held props must not sink into the floor (prone, crawling): lift the body if they do.
   let low = Infinity;
   for (const h of held) {

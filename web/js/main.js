@@ -2976,6 +2976,9 @@ const poseLibrary = new PoseLibrary({
     const e = catalogById.get(id);
     if (!e) return null;
     const snap = boneSnapshot();
+    // From the rest pose, facing front: the stored pose must not depend on
+    // the pose the character had before (its hips turn would carry over).
+    rig.resetAll();
     const { held, support } = applyEntry(rig, e, { root: activeChar.root, HAND_PRESETS, POSE_PRESETS });
     const temp = [...thumbProps(held), ...thumbSupport(support)];
     const out = { pose: rig.getLocalPose(), thumb: renderThumb(temp) };

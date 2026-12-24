@@ -96,12 +96,12 @@ export function reachGrip(rig, side, point, yWant, zWant = null, pole = null, { 
   if (!hand) return Infinity;
   // free: ignore the joint limits for this reach (an archer's drawing arm
   // sits at the very edge of the shoulder's range).
-  const limits = rig.jointLimits;
-  if (free) rig.jointLimits = null;
+  const was = rig.free;
+  if (free) rig.free = true;
   try {
     return reachLoop(rig, side, hand, point, yWant, zWant, pole);
   } finally {
-    rig.jointLimits = limits;
+    rig.free = was;
   }
 }
 function reachLoop(rig, side, hand, point, yWant, zWant, pole) {
@@ -149,3 +149,4 @@ export function gripRadius(poly) {
   if (poly.grip) poly.grip.r = +r.toFixed(4);
   return r;
 }
+

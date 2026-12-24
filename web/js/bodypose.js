@@ -18,6 +18,8 @@
 //           Unspecified arms hang relaxed, unspecified legs stand straight
 //           (unless the hips are lying down), unspecified hands are relaxed.
 //   ik:     put a hand or foot on a body part: { leftHand: { at, off, pole } }
+//           (skin: true moves a hand target under the skin of the trunk or
+//           head out to rest on it, gap metres from wrist to skin)
 //           at = a bone ('head', 'neck', 'chest', 'hips', 'leftUpperLeg' (thigh),
 //           'leftLowerLeg' (knee), 'rightHand', ...), off = [x, y, z] metres
 //           from it in the upright frame, pole = the way the elbow / knee
@@ -42,6 +44,14 @@
 //           foot on a step); they are solved once the body is in place.
 import * as THREE from 'three';
 import { MeshBVH } from 'three-mesh-bvh';
+import { trunkProbe } from './clearance.js';
+
+// Shoulder lift for a raised arm: from this angle off straight down (degrees),
+// this much per degree, at most this much.
+const ARM_LIFT_FROM = 70, ARM_LIFT_RATE = 0.45, ARM_LIFT_MAX = 40;
+
+// Wrist distance from the middle of the skull for a hand resting on the head.
+const HEAD_REST = 0.13;
 import { setHandShape, HAND_SHAPES } from './handshapes.js';
 import { LIBRARY } from './library.js';
 
@@ -348,12 +358,27 @@ export function applyBodyPose(rig, p, { root = null } = {}) {
     ...pick(ARMS, p.arms),
     ...(p.legs || upright ? pick(upright && !p.legsIn ? LEGS : {}, p.legs) : {}),
   };
-  for (const k of rig.order) {
+  const aimLimb = (k) => {
     const v = dirs[k];
-    if (!v) continue;
+    if (!v) return;
     const frame = /Arm|Hand|Shoulder/.test(k) ? (p.armsIn === 'world' ? yaw : chest) : /Leg|Foot|Toes/.test(k) ? (legsInHips ? hipsD : yaw) : yaw;
     rig.aim(k, rig.childOf(k), new THREE.Vector3(...v).applyQuaternion(frame));
     if (/LowerArm|LowerLeg/.test(k)) rig.alignHinge(k);
+  };
+  for (const k of rig.order) aimLimb(k);
+  // An arm raised past the horizontal takes the shoulder up with it, as the
+  // collarbone and shoulder blade do: the upper arm alone, turned that far,
+  // folded the skin of the armpit and chest over itself.
+  for (const side of SIDES) {
+    const key = side + 'Shoulder', v = dirs[side + 'UpperArm'];
+    if (!rig.map[key] || !v || p.armsIn === 'world') continue;
+    const e = THREE.MathUtils.radToDeg(new THREE.Vector3(...v).normalize().angleTo(new THREE.Vector3(0, -1, 0)));
+    if (e <= ARM_LIFT_FROM) continue;
+    const s = p.shoulders?.[side] || [0, 0], sign = side === 'left' ? 1 : -1;
+    const raise = (s[0] || 0) + Math.min(ARM_LIFT_MAX, (e - ARM_LIFT_FROM) * ARM_LIFT_RATE);
+    const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, -D(s[1] || 0) * sign, D(raise) * sign, 'YXZ'));
+    setRel(rig, key, rig.delta(rig.parentOf?.[key] || chestKey), q);
+    for (const k of [side + 'UpperArm', side + 'LowerArm', side + 'Hand']) aimLimb(k);
   }
 
   // Hands and feet placed on the body.
@@ -366,13 +391,36 @@ export function applyBodyPose(rig, p, { root = null } = {}) {
     }
     rig.solveIK(eff, target, 16, pole);
   };
+  // A hand put on the trunk rests on its skin, whatever the body: a target
+  // under the skin moves out to it (skin: true on the target; the library's
+  // own fixes are baked, see armfixes.js).
+  const probe = root && Object.values(p.ik || {}).some((t) => t.skin) ? trunkProbe(rig, root) : null;
   for (const [eff, t] of Object.entries(p.ik || {})) {
     if (t.at === 'support') continue;
     const k = anchorKey(t.at || 'chest');
     const b = rig.map[k] || (k === 'headTop' ? rig.markers.headTop : null);
     if (!rig.map[eff] || !b) continue;
-    solveIk(eff, t, wpos(b).add(new THREE.Vector3(...(t.off || [0, 0, 0])).applyQuaternion(yaw)));
+    const off = new THREE.Vector3(...(t.off || [0, 0, 0]));
+    let target;
+    if (k === 'head' && eff.endsWith('Hand') && off.y > 0.03 && off.z > -0.06) {
+      // A hand in the hair or on top of the head goes with the head: tipped
+      // back, the head would otherwise bring the face under the hand (hands
+      // clasped behind the head stay in the body's frame: turned with a
+      // tipped head they drop behind the neck, out of the arm's reach). The
+      // wrist then rests just off the skull, not inside it.
+      const hq = rig.delta('head');
+      const c = wpos(b).add(new THREE.Vector3(0, 0.09, 0.01).applyQuaternion(b.getWorldQuaternion(new THREE.Quaternion())));
+      target = wpos(b).add(off.applyQuaternion(hq));
+      const r = target.clone().sub(c);
+      // Only a hand over the crown is pushed out: one at the side of the face
+      // (a salute) would be pushed down onto the jaw.
+      const up = new THREE.Vector3(0, 1, 0).applyQuaternion(b.getWorldQuaternion(new THREE.Quaternion()));
+      if (r.length() < HEAD_REST && r.dot(up) > 0) target = c.add(r.setLength(HEAD_REST));
+    } else target = wpos(b).add(off.applyQuaternion(yaw));
+    if (probe && t.skin) target = probe.clear(target, t.gap ?? 0.03);
+    solveIk(eff, t, target);
   }
+  probe?.dispose();
 
   // Forearm turn and wrist.
   for (const side of SIDES) {

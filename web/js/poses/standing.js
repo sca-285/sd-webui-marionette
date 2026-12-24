@@ -80,10 +80,10 @@ export const STANDING = [
     legs: { leftUpperLeg: [0.15, -1, 0], leftLowerLeg: [0.04, -1, 0], rightUpperLeg: [-0.15, -1, 0], rightLowerLeg: [-0.04, -1, 0] },
     hands: { left: 'Open spread', right: 'Open spread' } } },
   { name: 'Salute', tags: ['salute', 'military', 'stand'], body: {
-    ik: { rightHand: { at: 'head', off: [-0.1, 0.04, 0.06], pole: [-1, 0, 0.1] } },
+    ik: { rightHand: { at: 'head', off: [-0.15, 0.06, 0.1], pole: [-1, -0.7, 0.4] } },
     spine: [-4, 0, 0], head: [-3, 0, 0],
     arms: { leftUpperArm: [0.12, -1, 0], leftLowerArm: [0.05, -1, 0.02], rightUpperArm: [-0.95, 0.05, 0.25], rightLowerArm: [0.6, 0.75, 0.2] },
-    wrist: { right: [-5, 0] },
+    forearm: { right: 75 }, wrist: { right: [-5, -30] },
     legs: { leftUpperLeg: [0.04, -1, 0], leftLowerLeg: [0, -1, 0], rightUpperLeg: [-0.04, -1, 0], rightLowerLeg: [0, -1, 0] },
     hands: { left: 'Open fingers together', right: 'Karate chop' } } },
   { name: 'Bow (polite)', tags: ['bow', 'greeting', 'japanese', 'stand'], body: {

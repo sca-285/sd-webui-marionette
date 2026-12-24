@@ -198,7 +198,7 @@ export const ADULT = applyTouch([
     hands: { left: 'Fist', right: 'Fist' } } },
   { name: 'Hands behind head, hips forward', tags: [...M, 'standing', 'nude'], body: {
     hips: [-8, 0, 0], spine: [-10, 0, 0], head: [8, 0, 0],
-    ik: { leftHand: { at: 'head', off: [0.04, 0.06, -0.1], pole: [1, 0.3, 0.1] }, rightHand: { at: 'head', off: [-0.04, 0.06, -0.1], pole: [-1, 0.3, 0.1] } },
+    ik: { leftHand: { at: 'head', off: [0.04, 0.12, -0.13], pole: [1, 0.3, 0.1] }, rightHand: { at: 'head', off: [-0.04, 0.12, -0.13], pole: [-1, 0.3, 0.1] } },
     legs: { leftUpperLeg: [0.12, -1, 0.08], leftLowerLeg: [0.02, -1, -0.05], rightUpperLeg: [-0.12, -1, 0.08], rightLowerLeg: [-0.02, -1, -0.05] },
     hands: { left: 'Relaxed', right: 'Relaxed' } } },
   { name: 'Standing · hand on abs, head back', tags: [...M, 'standing', 'sensual'], body: {

@@ -189,7 +189,9 @@ export class Rig {
     this.jointLimits = buildLimits(this, { child, palm: (s) => this.palmN[s], thumb, parentKey });
   }
 
-  get limitsOn() { return Rig.useLimits && !!this.jointLimits; }
+  // `free` (set for one reach) skips the range clamps but keeps the hinge
+  // data, so elbows and knees still bend the way they can.
+  get limitsOn() { return Rig.useLimits && !!this.jointLimits && !this.free; }
 
   // Clamp the given joints (default: all), parents first.
   clampLimits(keys = null) {
@@ -689,8 +691,11 @@ export class Rig {
     F.normalize();
     const S = ap.clone().cross(F);
     let beta = Math.atan2(d.dot(S), d.dot(F));
-    // Beyond ~150° the bend is really an over-straightened joint: leave it to the clamp.
-    if (Math.abs(beta) > THREE.MathUtils.degToRad(150) || Math.abs(beta) < 1e-4) return false;
+    // Beyond ~150° the bend is really an over-straightened joint: leave it to
+    // the clamp. A free reach has no clamp, and a deeply bent joint (an
+    // archer's draw arm) that points the wrong way does need the full roll.
+    const backwards = this.free && d.angleTo(ap) > 1.2;
+    if ((Math.abs(beta) > THREE.MathUtils.degToRad(150) && !backwards) || Math.abs(beta) < 1e-4) return false;
     if (this.limitsOn && P) {
       const tw = twistAngle(Dp.clone().premultiply(this.delta(P.parent).invert()), P.d0);
       beta = THREE.MathUtils.clamp(tw + beta, P.twist[0], P.twist[1]) - tw;

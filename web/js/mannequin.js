@@ -6,7 +6,7 @@
 // wings and tail are rigid parts on their own bones.
 // Faces +Z, character's left is +X, ~1.72 units tall, rest pose is a T-pose.
 import * as THREE from 'three';
-import { loadBodyAsset, bodyAsset, shapeBody, bodyGeometry, meshSurface, frontDepth } from './bodymesh.js';
+import { loadBodyAsset, bodyAsset, shapeBody, bodyGeometry, meshSurface, frontDepth, fitPosedNormals, addTwistHelpers } from './bodymesh.js';
 import { ell, cone, carve, primDist, fieldFromPrims, fieldFromFn, meshField, surfacePoint, sdEllipsoid, sdBox, smin, fastSDF, refineToSurface } from './sdf.js';
 
 export const BODY_SLIDERS = [
@@ -324,6 +324,8 @@ export function buildMannequin(opts = {}) {
     root.add(body);
     update();
     body.bind(new THREE.Skeleton(bones.map((n) => b[n])));
+    addTwistHelpers(body, (n) => b[n]);
+    fitPosedNormals(body);
   } else {
     const bodyGeo = meshField(fieldFromPrims(prims, subs, HI ? 0.0062 : 0.0105));
     if (HI) refineToSurface(bodyGeo, bodySDF);

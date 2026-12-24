@@ -347,7 +347,8 @@ const M = [
     hands: { left: 'Grab (C-shape)', right: 'Grab (C-shape)' } } },
   { name: 'Stretching, arms behind head', tags: ['male', 'casual', 'stretch'], body: {
     hips: [-4, 0, -6], spine: [-10, -6, 8], neck: [-6, 0, 0], head: [-10, -10, 0],
-    ik: { leftHand: { at: 'head', off: [0.04, 0.06, -0.1], pole: [1, 0.3, 0.1] }, rightHand: { at: 'head', off: [-0.04, 0.06, -0.1], pole: [-1, 0.3, 0.1] } },
+    ik: { leftHand: { at: 'head', off: [0.04, 0.12, -0.13], pole: [1, 0.3, 0.1] }, rightHand: { at: 'head', off: [-0.04, 0.12, -0.13], pole: [-1, 0.3, 0.1] } },
+    arms: { leftUpperArm: [0.6, 0.75, -0.1], leftLowerArm: [-0.8, 0.1, -0.5], rightUpperArm: [-0.6, 0.75, -0.1], rightLowerArm: [0.8, 0.1, -0.5] },
     legs: maleLean, hands: { left: 'Relaxed', right: 'Relaxed' } } },
 ];
 

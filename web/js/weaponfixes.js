@@ -3,8 +3,8 @@
 // forward, hands with it), mountPole / reachPoles (elbow directions, upright
 // frame), and how deep the arms were in the trunk before and after.
 export const WEAPON_FIXES = {
-  "props:Reading a book": {"reachPoles":[[1,-0.4,0.2]],"before":0.036,"after":0.004},
-  "props:Texting, head down": {"reachPoles":[[-0.3,-0.5,1]],"before":0.094,"after":0},
-  "weapons:Greatsword · planted, hands on pommel": {"push":0,"mountPole":[0.3,-0.5,1],"reachPoles":[[1,-0.4,0.2]],"before":0.039,"after":0},
-  "weapons:Rifle · port arms": {"reachPoles":[[1,-0.4,0.2]],"before":0.028,"after":0.016}
+  "weapons:Greatsword · planted, hands on pommel": {"push":0,"mountPole":[0.3,-0.5,1],"before":0.025,"after":0},
+  "weapons:Katana · two-handed guard": {"reachPoles":[[0.3,-0.5,1]],"before":0.048,"after":0.017},
+  "weapons:Rifle · resting on the shoulder": {"push":0.05,"before":0.03,"after":0},
+  "weapons:Shotgun · on the shoulder": {"push":0.05,"before":0.03,"after":0}
 };

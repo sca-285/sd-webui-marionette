@@ -142,7 +142,7 @@ export const SUPPORT = [
   { name: 'Sitting against the wall', tags: ['sit', 'wall', 'tired', 'floor'], body: {
     hips: [-3, 0, 0], spine: [-3, 0, 0], head: [10, 0, 0],
     arms: { leftUpperArm: [0.25, -0.55, 0.8], leftLowerArm: [0.05, -0.35, 0.95], rightUpperArm: [-0.25, -0.55, 0.8], rightLowerArm: [-0.05, -0.35, 0.95] },
-    legs: { leftUpperLeg: [0.15, 0.45, 0.9], leftLowerLeg: [0.02, -1, 0.15], rightUpperLeg: [-0.15, 0.45, 0.9], rightLowerLeg: [-0.02, -1, 0.15] },
+    legs: { leftUpperLeg: [0.15, 0.35, 0.92], leftLowerLeg: [0.03, -0.62, 0.78], rightUpperLeg: [-0.15, 0.35, 0.92], rightLowerLeg: [-0.03, -0.62, 0.78] },
     hands: { left: 'Limp', right: 'Limp' },
     support: ['Room', 'Wall', [0, 0, -0.19], 0] } },
   { name: 'Leaning on a pillar', tags: ['lean', 'pillar', 'waiting'], body: {

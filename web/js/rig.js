@@ -685,7 +685,12 @@ export class Rig {
     this.root.updateMatrixWorld(true);
     const Dp = this.delta(L.parent);
     const d = L.d0.clone().applyQuaternion(Dp.clone().invert().multiply(this.delta(key)));
-    if (d.angleTo(ap) < 0.17) return false;
+    // A slight bend (under ~25°) that is off the hinge plane is a knee or
+    // elbow set a little knock-kneed or bow-legged, not a turned thigh or
+    // upper arm: rolling the parent for it twisted the thigh 60° one way and
+    // the shin back, knees pointing sideways in plain stances. The clamp
+    // straightens such a bend instead.
+    if (d.angleTo(ap) < 0.45) return false;
     const F = L.F.clone().addScaledVector(ap, -L.F.dot(ap));
     if (F.lengthSq() < 1e-8) return false;
     F.normalize();

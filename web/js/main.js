@@ -3283,6 +3283,7 @@ function updateHeldProps() {
     if (props.gizmo.dragging && props.selected.has(m)) continue;
     const h = m.userData.held;
     const c = characters.find((o) => o.id === h.char);
+    if (c?.rig) setGripKind(c.rig, h.slot, m);
     if (!c?.rig || !slotFrame(c.rig, h.slot, _slotM)) continue;
     _slotM.premultiply(_grpInv).multiply(offsetMatrix(h.o, _offM)).decompose(_hp, _hq, _hs);
     if (_hp.distanceToSquared(m.position) < 1e-12 && Math.abs(_hq.dot(m.quaternion)) > 1 - 1e-10) continue;
@@ -3306,6 +3307,12 @@ props.gizmo.addEventListener('dragging-changed', (e) => {
   if (e.value) return;
   for (const m of props.selected) if (m.userData.held) captureHeldOffset(m);
 });
+// What a hand holds decides where the grip sits in it (grip.js gripFrame).
+function setGripKind(rig, slot, m) {
+  if (slot === 'back') return;
+  (rig.gripStyle ||= {})[slot] = m.userData.grip?.style;
+  (rig.gripR ||= {})[slot] = m.userData.grip ? gripRadius({ v: m.userData.poly.v, grip: m.userData.grip }) : 0.02;
+}
 const SLOT_NAMES = { left: 'left hand', right: 'right hand', back: 'back' };
 // Put a prop in a character's hand (snapped to the grip), or on its back.
 function holdProp(m, c, slot, { o = null, quiet = false } = {}) {
@@ -3314,6 +3321,7 @@ function holdProp(m, c, slot, { o = null, quiet = false } = {}) {
     if (other !== m && other.userData.held.char === c.id && other.userData.held.slot === slot) other.userData.held = null;
   }
   m.userData.held = { char: c.id, slot, o: o || (slot === 'back' ? BACK_OFFSET : [0, 0, 0, 0, 0, 0, 1]) };
+  setGripKind(c.rig, slot, m);
   if (slot !== 'back') closeHand(c.rig, slot, m.userData.grip?.style || 'fist', m.userData.grip ? gripRadius({ v: m.userData.poly.v, grip: m.userData.grip }) : 0.02);
   updateHeldProps();
   props._changed();

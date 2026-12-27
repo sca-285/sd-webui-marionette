@@ -56,9 +56,15 @@ function parse(buf) {
     jointKeys[k] = {};
     for (const [b, d] of Object.entries(m)) jointKeys[k][b] = new THREE.Vector3(...d).multiplyScalar(SCALE);
   }
+  placeElbows(h.bones, joints, pos, arr.skinIndex, arr.skinWeight);
   const index = fillHoles(pos, arr.index);
   const trimmed = trimArmWeights(h.bones, joints, pos, arr.skinIndex, arr.skinWeight);
   const skin = smoothShoulders(h.bones, pos, index, arr.skinIndex, trimmed);
+  for (const side of ['left', 'right']) {
+    hingeBlend(h.bones, joints, pos, skin.index, skin.weight, side + 'UpperArm', side + 'LowerArm', side + 'Hand', 0.045);
+    hingeBlend(h.bones, joints, pos, skin.index, skin.weight, side + 'UpperLeg', side + 'LowerLeg', side + 'Foot', 0.05);
+  }
+  fattenFingers(h.bones, joints, pos, skin.index, skin.weight);
   return { bones: h.bones, position: pos, index, skinIndex: skin.index, skinWeight: skin.weight, keys, joints, jointKeys, vertices: h.vertices };
 }
 
@@ -120,6 +126,164 @@ function trimArmWeights(bones, joints, pos, skinIndex, skinWeight, { r0 = 0.08, 
     }
   }
   return out;
+}
+
+// The exported elbow joint sits 3 cm too far down the arm and on the front
+// skin of it (the forearm hinged about a point in front of the elbow, so a
+// bent arm sheared and the forearm came out stubby next to a long upper
+// arm). It moves up to where the elbow's bony knobs widen the arm (90% of
+// the way from the shoulder, as measured on the mesh) and into the middle
+// of the arm there.
+function placeElbows(bones, joints, pos, skinIndex, skinWeight) {
+  for (const side of ['left', 'right']) {
+    const S = joints[side + 'UpperArm'], E = joints[side + 'LowerArm'], W = joints[side + 'Hand'];
+    if (!S || !E || !W) continue;
+    const ids = new Set([side + 'UpperArm', side + 'LowerArm'].map((n) => bones.indexOf(n)));
+    const u = W.clone().sub(S).normalize();
+    const t = E.clone().sub(S).dot(u) * 0.9;
+    const c = new THREE.Vector3(), p = new THREE.Vector3();
+    let n = 0;
+    for (let v = 0; v < pos.length / 3; v++) {
+      let bi = skinIndex[v * 4], w = skinWeight[v * 4];
+      for (let j = 1; j < 4; j++) if (skinWeight[v * 4 + j] > w) { w = skinWeight[v * 4 + j]; bi = skinIndex[v * 4 + j]; }
+      if (!ids.has(bi)) continue;
+      p.set(pos[v * 3], pos[v * 3 + 1], pos[v * 3 + 2]);
+      if (Math.abs(p.clone().sub(S).dot(u) - t) > 0.008) continue;
+      c.add(p); n++;
+    }
+    if (n < 8) continue;
+    c.divideScalar(n);
+    // On the arm's axis at t, moved to the middle of the ring there.
+    const onAxis = S.clone().addScaledVector(u, t);
+    const off = c.sub(onAxis);
+    off.addScaledVector(u, -off.dot(u));
+    E.copy(onAxis.add(off));
+  }
+}
+
+// The shoulder and hip smoothing above spreads the upper arm's and thigh's
+// weights well past the elbow and knee (they lie inside its region): bent,
+// the arm and leg curved like hoses with no joint in them. The blend from
+// the upper to the lower bone is laid again round the joint itself, over
+// +-band along the limb.
+function hingeBlend(bones, joints, pos, skinIndex, skinWeight, upper, lower, end, band) {
+  const S = joints[upper], E = joints[lower], W = joints[end];
+  const U = bones.indexOf(upper), L = bones.indexOf(lower);
+  if (!S || !E || !W || U < 0 || L < 0) return;
+  const u = W.clone().sub(E).normalize(), p = new THREE.Vector3();
+  band *= SCALE;
+  for (let v = 0; v < pos.length / 3; v++) {
+    let jU = -1, jL = -1, free = -1;
+    for (let j = 0; j < 4; j++) {
+      const b = skinIndex[v * 4 + j], w = skinWeight[v * 4 + j];
+      if (b === U && w) jU = j; else if (b === L && w) jL = j;
+      else if (!w) free = j;
+    }
+    if (jU < 0 && jL < 0) continue;
+    // Along the lower bone from the joint (the upper side measured the same
+    // way, along the lower bone's line, which is right for a straight limb).
+    p.set(pos[v * 3], pos[v * 3 + 1], pos[v * 3 + 2]);
+    const x = p.sub(E).dot(u) / band;
+    const tot = (jU >= 0 ? skinWeight[v * 4 + jU] : 0) + (jL >= 0 ? skinWeight[v * 4 + jL] : 0);
+    if (x < -1 || x > 1) {
+      // Outside the band: all upper above it, all lower below it.
+      if (x < -1 && jL >= 0 && jU >= 0) { skinWeight[v * 4 + jU] = tot; skinWeight[v * 4 + jL] = 0; }
+      if (x > 1 && jL >= 0 && jU >= 0) { skinWeight[v * 4 + jL] = tot; skinWeight[v * 4 + jU] = 0; }
+      continue;
+    }
+    const k = 0.5 + 0.5 * Math.sin((x * Math.PI) / 2);
+    if (jU < 0) { if (free < 0) continue; jU = free; skinIndex[v * 4 + jU] = U; free = -1; }
+    if (jL < 0) { if (free < 0) { if (jU === free) continue; continue; } jL = free; skinIndex[v * 4 + jL] = L; }
+    const wl = Math.round(tot * k);
+    skinWeight[v * 4 + jL] = wl;
+    skinWeight[v * 4 + jU] = tot - wl;
+  }
+}
+
+// The retopo's fingers are thin, the last two segments most of all (a
+// distal index segment 5 mm round, the little finger's 3 mm): a closed hand
+// showed bony hooks rather than fingers. The middle and distal segments are
+// pushed out from their bone axis to a plain adult width, by each vertex's
+// weight on that bone, so the knuckle creases blend into the unscaled palm.
+// Radii in metres at the source scale: [middle segment, distal segment].
+const FINGER_K = globalThis.__fingerK ?? 1.15;
+// [base, middle, distal] segment radii. The base segments were thin too:
+// a closed fist showed a row of separate hooks with gaps between them.
+const FINGER_R = { Thumb: [0.0095, 0.0085, 0.0078], Index: [0.0085, 0.0074, 0.0066], Middle: [0.0088, 0.0078, 0.0068], Ring: [0.0083, 0.0074, 0.0064], Little: [0.0074, 0.0066, 0.0057] };
+function fattenFingers(bones, joints, pos, skinIndex, skinWeight) {
+  const segs = new Map();
+  for (const side of ['left', 'right']) {
+    for (const [f, rs] of Object.entries(FINGER_R)) {
+      for (let k = 0; k <= 2; k++) {
+        const b = bones.indexOf(side + f + k), a = joints[side + f + k];
+        const c = joints[side + f + (k < 2 ? k + 1 : 'Tip')];
+        if (b < 0 || !a || !c) continue;
+        const u = c.clone().sub(a), L = u.length();
+        segs.set(b, { a: a.clone(), u: u.divideScalar(L), L, want: rs[k] * SCALE * FINGER_K, tip: k === 2, base: k === 0, mid: new THREE.Vector3(), n: 0, r: [], end: 0 });
+      }
+    }
+  }
+  const p = new THREE.Vector3(), q = new THREE.Vector3();
+  const nv = pos.length / 3, dom = new Int32Array(nv).fill(-1);
+  let t = 0;
+  const radial = (s, v) => {
+    p.set(pos[v * 3], pos[v * 3 + 1], pos[v * 3 + 2]).sub(s.a);
+    t = p.dot(s.u);
+    return p.addScaledVector(s.u, -Math.min(Math.max(t, 0), s.L));
+  };
+  for (let v = 0; v < nv; v++) {
+    let best = 0;
+    for (let j = 0; j < 4; j++) {
+      const b = skinIndex[v * 4 + j], w = skinWeight[v * 4 + j];
+      if (w > best && segs.has(b)) { best = w; dom[v] = b; }
+    }
+  }
+  // The bones run off-centre in the flesh (nearer the nail): measure and
+  // push out from the middle of each segment's cross-section instead.
+  for (let v = 0; v < nv; v++) {
+    if (dom[v] < 0) continue;
+    const s = segs.get(dom[v]);
+    q.copy(radial(s, v));
+    if (t > 0 && t < s.L * 0.8) { s.mid.add(q); s.n++; }
+  }
+  for (const s of segs.values()) if (s.n) s.a.addScaledVector(s.mid, 1 / s.n);
+  for (let v = 0; v < nv; v++) {
+    if (dom[v] < 0) continue;
+    const s = segs.get(dom[v]);
+    s.r.push(radial(s, v).length());
+    s.end = Math.max(s.end, t);
+  }
+  for (const s of segs.values()) {
+    if (!s.r.length) { s.k = 1; continue; }
+    s.r.sort((x, y) => x - y);
+    s.k = Math.min(1.8, Math.max(1, s.want / s.r[s.r.length >> 1]));
+  }
+  for (let v = 0; v < nv; v++) {
+    if (dom[v] < 0) continue;
+    let k = 0, sum = 0;
+    for (let j = 0; j < 4; j++) {
+      const w = skinWeight[v * 4 + j];
+      sum += w;
+      k += w * (segs.get(skinIndex[v * 4 + j])?.k ?? 1);
+    }
+    k = sum ? k / sum : 1;
+    const s = segs.get(dom[v]);
+    q.copy(radial(s, v));
+    const r = q.length();
+    if (r < 1e-6) continue;
+    // The base segment grows out of the palm: keep the knuckle web as it is
+    // and thicken only beyond it.
+    if (s.base) k = 1 + (k - 1) * Math.min(1, Math.max(0, (t / s.L - 0.15) / 0.3));
+    let want = r * k;
+    // The exported tips taper to a point (a claw on a closed hand): the
+    // last few millimetres are filled out to a round pad.
+    if (s.tip) {
+      const t0 = s.end - s.want;
+      if (t > t0) want = Math.max(want, s.want * Math.sqrt(Math.max(0, 1 - ((t - t0) / s.want) ** 2)));
+    }
+    q.multiplyScalar(want / r - 1);
+    pos[v * 3] += q.x; pos[v * 3 + 1] += q.y; pos[v * 3 + 2] += q.z;
+  }
 }
 
 // The retopo left a few small holes (one in the right armpit, one behind the

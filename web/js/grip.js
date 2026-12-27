@@ -5,10 +5,13 @@
 //   +Y     = along the fist, out past the thumb and index (blade / shaft side),
 //   +Z     = the way the knuckles point (edge / muzzle).
 import * as THREE from 'three';
-import { wrapFingers, setHandShape, HAND_SHAPES } from './handshapes.js';
+import { wrapFingers, setHandShape, setFistCloser, HAND_SHAPES } from './handshapes.js';
 
 const wpos = (o, v = new THREE.Vector3()) => o.getWorldPosition(v);
-const TILT = 20 * Math.PI / 180; // a handle crosses the palm on a slant, not square to the fingers
+// A real handle crosses the palm on a slight slant, but the knuckle line of
+// this hand already slopes that way: any added lean turned the handle so far
+// from square to the fingers that they could no longer close round it.
+const TILT = 0;
 
 // Finger curl for each way of holding (see Rig.setCurl).
 export const HOLD_CURLS = {
@@ -37,7 +40,15 @@ export function gripFrame(rig, side, out = new THREE.Matrix4()) {
   y.multiplyScalar(Math.cos(TILT)).addScaledVector(f, Math.sin(TILT)).normalize();
   const z = f.clone().addScaledVector(y, -f.dot(y)).normalize();
   const x = y.clone().cross(z);
-  const p = W.clone().lerp(K, 1.02).addScaledVector(palm, size * 0.3);
+  // A handle the fingers wrap lies across the palm, a little back from the
+  // knuckles, so the fingers can close round it; at the knuckle line itself
+  // they could only hook over its front. Small and flat things (held in a
+  // fixed shape, rig.gripStyle) sit out at the knuckles.
+  // The handle's own surface rests on the palm (rig.gripR, its radius).
+  const deep = !SHAPED[rig.gripStyle?.[side]];
+  const p = deep
+    ? W.clone().lerp(K, 0.85).addScaledVector(palm, size * 0.145 + (rig.gripR?.[side] ?? 0.016))
+    : W.clone().lerp(K, 1.02).addScaledVector(palm, size * 0.3);
   return out.makeBasis(x, y, z).setPosition(p);
 }
 
@@ -118,10 +129,11 @@ function reachLoop(rig, side, hand, point, yWant, zWant, pole) {
 // Close a hand on what it holds: the fingers wrap the handle that runs along
 // the grip frame's +Y (radius r). Triggers keep the index finger on the
 // trigger; small or flat things use a fixed shape.
+const SHAPED = { pinch: 'Pinch (pads)', flat: 'Grab (C-shape)', phone: 'Hold a glass' };
 export function closeHand(rig, side, style = 'fist', r = 0.016, frame = null) {
   const g = frame || gripFrame(rig, side);
   if (!g || style === 'none') return;
-  const shaped = { pinch: 'Pinch (pads)', flat: 'Grab (C-shape)', phone: 'Hold a glass' }[style];
+  const shaped = SHAPED[style];
   if (shaped) { setHandShape(rig, side, HAND_SHAPES[shaped]); return; }
   const p = new THREE.Vector3().setFromMatrixPosition(g);
   const x = new THREE.Vector3(), y = new THREE.Vector3(), z = new THREE.Vector3();
@@ -142,11 +154,47 @@ export const SUPPORT_THUMB = [10, 20, 15, 0, 60];
 // in its grip frame): the vertices round the origin, near the grip axis.
 export function gripRadius(poly) {
   if (poly.grip?.r) return poly.grip.r;
-  const d = [];
-  for (const v of poly.v) if (Math.abs(v.y) < 0.035) { const r = Math.hypot(v.x, v.z); if (r < 0.06) d.push(r); }
-  d.sort((a, b) => a - b);
-  const r = d.length ? THREE.MathUtils.clamp(d[Math.floor(d.length * 0.4)], 0.006, 0.04) : 0.016;
+  // The handle's own cross-section where the hand holds it: cut the mesh at
+  // the grip (y = 0) and take the ring round the axis. A handle is often a
+  // prism with vertices only at its ends, so its vertices say nothing here,
+  // and too small a radius sinks the fingers into the grip.
+  const rs = [];
+  for (const f of poly.f || []) {
+    const idx = f.v || f;
+    for (let k = 0; k < idx.length; k++) {
+      const a = poly.v[idx[k]], b = poly.v[idx[(k + 1) % idx.length]];
+      if (!a || !b || (a.y > 0) === (b.y > 0) || a.y === b.y) continue;
+      const t = a.y / (a.y - b.y);
+      const r = Math.hypot(a.x + (b.x - a.x) * t, a.z + (b.z - a.z) * t);
+      if (r < 0.06) rs.push(r);
+    }
+  }
+  rs.sort((a, b) => a - b);
+  let r = 0.016;
+  if (rs.length) {
+    const ring = rs.filter((x) => x <= Math.max(rs[0] * 1.5, rs[0] + 0.004));
+    r = THREE.MathUtils.clamp(ring[Math.floor(ring.length * 0.5)], 0.006, 0.04);
+  }
   if (poly.grip) poly.grip.r = +r.toFixed(4);
   return r;
 }
 
+// Fists close round an empty space of radius shape.wrap, set in the palm
+// where a handle of that size would sit.
+setFistCloser((rig, side, shape) => {
+  const style = rig.gripStyle?.[side], r0 = rig.gripR?.[side];
+  rig.gripStyle = { ...(rig.gripStyle || {}), [side]: undefined };
+  rig.gripR = { ...(rig.gripR || {}), [side]: shape.wrap };
+  try {
+    const g = gripFrame(rig, side);
+    if (!g) return;
+    const p = new THREE.Vector3().setFromMatrixPosition(g);
+    const x = new THREE.Vector3(), y = new THREE.Vector3(), z = new THREE.Vector3();
+    g.extractBasis(x, y, z);
+    // A fist packs the fingers tighter together than a hand round a handle.
+    const spread = globalThis.__fistSpread ?? { Index: -10, Ring: -7, Little: -15 };
+    wrapFingers(rig, side, p, y, shape.wrap, shape.thumb === false ? { skip: ['Thumb'], spread } : { thumbOpp: 55, spread });
+  } finally {
+    rig.gripStyle[side] = style; rig.gripR[side] = r0;
+  }
+});

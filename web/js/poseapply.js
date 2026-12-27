@@ -5,6 +5,7 @@
 import * as THREE from 'three';
 import { LIBRARY } from './library.js';
 import { slotFrame, orientGrip, reachGrip, closeHand, gripRadius } from './grip.js';
+import { settleJoints, plantedFeet } from './anatomy.js';
 import { applyBodyPose } from './bodypose.js';
 import { clearArms, fitArm, applyArmFix } from './clearance.js';
 import { ARM_FIXES } from './armfixes.js';
@@ -78,6 +79,9 @@ export function applyEntry(rig, e, { root = null, HAND_PRESETS = {}, POSE_PRESET
   const mirrorV = (v) => (e.swap ? [-v[0], v[1], v[2]] : v);
   const W = (v) => new THREE.Vector3(...mirrorV(v)).applyQuaternion(yaw).normalize();
   const held = posePropList(e);
+  rig.gripStyle = {};
+  rig.gripR = {};
+  for (const h of held) if (h.slot !== 'back') { rig.gripStyle[h.slot] = h.poly?.grip?.style; rig.gripR[h.slot] = gripRadius(h.poly); }
   const bySlot = Object.fromEntries(held.map((h) => [h.slot, h]));
   const swapSide = (s) => (e.swap ? other(s) : s);
   const closing = [];
@@ -110,7 +114,7 @@ export function applyEntry(rig, e, { root = null, HAND_PRESETS = {}, POSE_PRESET
 
   if (e.draw) {
     const d = e.draw, bowSide = swapSide(d.bow || 'left'), hand = other(bowSide), h = bySlot[bowSide];
-    const A = anchorPoint(rig, { at: 'head', local: [-0.08, -0.06, 0.05], ...d.anchor, ...(d.anchor?.local && e.swap ? { local: mirrorV(d.anchor.local) } : {}) }, yaw);
+    const A = anchorPoint(rig, { at: 'head', local: [-0.07, -0.08, 0.01], ...d.anchor, ...(d.anchor?.local && e.swap ? { local: mirrorV(d.anchor.local) } : {}) }, yaw);
     if (h && A) {
       for (let i = 0; i < 2; i++) {
         // The arrow runs from the anchor through the bow grip; the bow stands
@@ -206,6 +210,18 @@ export function applyEntry(rig, e, { root = null, HAND_PRESETS = {}, POSE_PRESET
       const free = sides.filter((sd) => !fix?.[sd]);
       if (free.length) clearArms(rig, root, { sides: free });
     }
+  }
+  // Joints past what a body can do: the wrist's roll goes to the forearm, free
+  // arms and lifted feet are brought back into range.
+  if (!globalThis.__marionetteNoSettle) {
+    const busyHands = new Set(held.filter((h) => h.slot !== 'back').map((h) => h.slot));
+    for (const r of e.reach || []) busyHands.add(swapSide(r.side));
+    if (e.mount || e.draw) busyHands.add('left').add('right');
+    const ik = { ...(e.body?.ik || {}), ...(e.ik || {}) };
+    for (const sd of ['left', 'right']) if (ik[sd + 'Hand']) busyHands.add(sd);
+    const holding = new Set([...held.filter((h) => h.slot !== 'back').map((h) => h.slot), ...(e.reach || []).map((r) => swapSide(r.side))]);
+    if (e.draw) holding.clear();
+    settleJoints(rig, { root, busy: busyHands, swing: holding, planted: plantedFeet(rig, ['leftFoot', 'rightFoot'].filter((f) => ik[f])) });
   }
   // Held props must not sink into the floor (prone, crawling): lift the body if they do.
   let low = Infinity;

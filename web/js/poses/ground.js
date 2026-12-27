@@ -90,9 +90,9 @@ export const GROUND = [
     ik: { leftHand: { at: 'leftLowerLeg', off: [0, 0.07, -0.14] }, rightHand: { at: 'rightLowerLeg', off: [0, 0.07, -0.14] } },
     hands: { left: flat, right: flat } } },
   { name: "Child's pose", tags: ['yoga', 'stretch', 'kneel'], body: {
-    hips: [100, 0, 0], spine: [20, 0, 0], neck: [10, 0, 0], armsIn: 'world', legsIn: 'world',
-    arms: { leftUpperArm: [0.15, -0.15, 1], leftLowerArm: [0.05, -0.15, 1], rightUpperArm: [-0.15, -0.15, 1], rightLowerArm: [-0.05, -0.15, 1] },
-    legs: { leftUpperLeg: [0.15, -0.35, 0.93], leftLowerLeg: [0, -0.05, -1], leftFoot: [0, -0.1, -1], rightUpperLeg: [-0.15, -0.35, 0.93], rightLowerLeg: [0, -0.05, -1], rightFoot: [0, -0.1, -1] },
+    hips: [85, 0, 0], spine: [25, 0, 0], neck: [20, 0, 0], armsIn: 'world', legsIn: 'world',
+    arms: { leftUpperArm: [-0.05, -0.3, 0.95], leftLowerArm: [-0.05, -0.22, 0.97], rightUpperArm: [0.05, -0.3, 0.95], rightLowerArm: [0.05, -0.22, 0.97] },
+    legs: { leftUpperLeg: [0.15, -0.55, 0.83], leftLowerLeg: [0, -0.05, -1], leftFoot: [0, -0.1, -1], rightUpperLeg: [-0.15, -0.55, 0.83], rightLowerLeg: [0, -0.05, -1], rightFoot: [0, -0.1, -1] },
     hands: { left: flat, right: flat } } },
   { name: 'Downward dog', tags: ['yoga', 'stretch'], body: {
     hips: [130, 0, 0], armsIn: 'world', legsIn: 'world',
@@ -103,7 +103,7 @@ export const GROUND = [
   // ---- sitting on the floor
   { name: 'Sitting cross-legged', tags: ['sit', 'floor', 'meditate'], body: {
     hips: [-5, 0, 0],
-    legs: { leftUpperLeg: [0.7, 0.05, 0.7], leftLowerLeg: [-0.9, -0.1, 0.3], rightUpperLeg: [-0.7, 0.05, 0.7], rightLowerLeg: [0.9, -0.1, 0.25] },
+    legs: { leftUpperLeg: [0.7, 0.05, 0.7], leftLowerLeg: [-0.9, -0.1, 0.3], leftFoot: [-0.8, -0.3, 0.5], rightUpperLeg: [-0.7, 0.05, 0.7], rightLowerLeg: [0.9, -0.1, 0.25], rightFoot: [0.8, -0.3, 0.5] },
     arms: { leftUpperArm: [0.25, -0.9, 0.3], leftLowerArm: [0.3, -0.35, 0.9], rightUpperArm: [-0.25, -0.9, 0.3], rightLowerArm: [-0.3, -0.35, 0.9] },
     ik: { leftHand: { at: 'leftLowerLeg', off: [0, 0.06, 0], pole: [0.6, 0, -0.6] }, rightHand: { at: 'rightLowerLeg', off: [0, 0.06, 0], pole: [-0.6, 0, -0.6] } },
     feet: 'free' } },

@@ -56,8 +56,20 @@ export function poseFinger(rig, side, f, curls, spread = 0, opp = 0) {
   });
 }
 
+// A closed fist is a grip on nothing: set angles left the fingers as hooks
+// standing off the palm, with a hole through the middle. Shapes with `wrap`
+// (the radius of the empty space the fingers close round) are closed the
+// way a hand closes on a thin handle; grip.js registers that closer.
+let fistCloser = null;
+export function setFistCloser(fn) { fistCloser = fn; }
+
 export function setHandShape(rig, side, shape) {
   if (!shape || !rig.map[side + 'Hand']) return;
+  if (shape.wrap && fistCloser) {
+    fistCloser(rig, side, shape);
+    if (shape.after) setHandShape(rig, side, shape.after);
+    return;
+  }
   for (const f of FINGER_NAMES) {
     const v = shape[f[0]] || shape[f];
     if (v) poseFinger(rig, side, f, v.slice(0, 3), v[3] || 0, v[4] || 0);
@@ -80,20 +92,153 @@ export function shapeFromCurl(c) {
 // of radius r. Each joint bends until the next joint (or the tip) touches the
 // handle, the way a hand closes on a stick. opts.skip: fingers left alone,
 // opts.thumbOpp: thumb opposition, opts.pad: finger thickness.
+
+// The skinned body's vertices on each segment of a finger (by the bone that
+// weighs most on them), every other one: enough to find the nearest skin.
+const _sv = new THREE.Vector3();
+function fingerSkin(rig, side, f) {
+  let top = rig.root;
+  while (top.parent && !top.parent.isScene) top = top.parent;
+  const mesh = top.getObjectByName('body');
+  if (!mesh?.isSkinnedMesh) return null;
+  const ud = mesh.geometry.userData;
+  ud.fingerSkin ||= {};
+  const key = side + f;
+  if (!ud.fingerSkin[key]) {
+    const bones = mesh.skeleton.bones, ch = rig.fingers[side][f];
+    const segOf = new Map(ch.slice(0, 3).map((b, i) => [bones.indexOf(b), i]));
+    const si = mesh.geometry.attributes.skinIndex, sw = mesh.geometry.attributes.skinWeight;
+    const verts = [[], [], []];
+    for (let i = 0; i < si.count; i++) {
+      let bi = si.getX(i), w = sw.getX(i);
+      if (sw.getY(i) > w) { w = sw.getY(i); bi = si.getY(i); }
+      if (sw.getZ(i) > w) { w = sw.getZ(i); bi = si.getZ(i); }
+      if (sw.getW(i) > w) { w = sw.getW(i); bi = si.getW(i); }
+      const sg = segOf.get(bi);
+      if (sg !== undefined) verts[sg].push(i);
+    }
+    ud.fingerSkin[key] = verts.map((v) => v.filter((_, j) => j % 2 === 0)).filter((v) => v.length);
+  }
+  return ud.fingerSkin[key].length ? { mesh, verts: ud.fingerSkin[key] } : null;
+}
+
 export function wrapFingers(rig, side, point, dir, r = 0.016, opts = {}) {
   const F = rig.fingers?.[side];
   if (!F) return;
   const pad = opts.pad ?? 0.009 * (rig.height || 1.7) / 1.7;
   const d = dir.clone().normalize();
   const dist = (p) => { const v = p.clone().sub(point); return v.addScaledVector(d, -v.dot(d)).length(); };
-  const fingers = FINGER_NAMES.filter((f) => F[f] && !(opts.skip || []).includes(f));
+  // The thumb closes last, over the fingers already round the handle.
+  const fingers = FINGER_NAMES.filter((f) => F[f] && !(opts.skip || []).includes(f)).sort((a, b) => (a === 'Thumb') - (b === 'Thumb'));
+  const palmN = rig.palmN?.[side]?.clone().applyQuaternion(rig.delta(side + 'Hand')).normalize();
   for (const f of fingers) {
     const ch = F[f];
     const thumb = f === 'Thumb';
     const max = thumb ? [40, 60, 70] : [95, 110, 80];
-    const spread = opts.spread?.[f] ?? (f === 'Little' ? -4 : 0);
+    // Fingers round a handle lie side by side, no gaps between them.
+    const spread = opts.spread?.[f] ?? ({ Index: -5, Ring: -4, Little: -9 }[f] || 0);
     const opp = thumb ? (opts.thumbOpp ?? 55) : 0;
     const curls = [0, 0, 0];
+    if (!thumb && ch.length >= 3 && rig.tips[side][f]) {
+      // A finger round a handle lies along it, every segment on the surface:
+      // the base joint alone curled until the middle knuckle touches leaves a
+      // hook standing off the handle. Search the base and middle bends (the
+      // tip follows the middle, as a real finger's does) for the curl whose
+      // knuckles and tip sit closest to the surface, never inside it.
+      // Measured on the skin where there is one (the finger's flesh is
+      // thinner than any fixed pad guesses), else on the joints.
+      const segs = fingerSkin(rig, side, f);
+      const want = segs ? r + 0.0015 : r + pad;
+      // A finger round a handle ends on its near side, the tip coming back
+      // towards the wrist: touching it with a straight finger laid across it
+      // (handle on the open palm) is no grip.
+      const hb = rig.map[side + 'Hand'];
+      const back = wpos(hb).sub(wpos(ch[0]));
+      back.addScaledVector(d, -back.dot(d)).normalize();
+      const tipAt = (() => { const v = wpos(ch[0]).sub(point); v.addScaledVector(d, -v.dot(d)); return point.clone().add(v); })();
+      const wrapGoal = () => { const t = wpos(rig.tips[side][f]); const v = t.clone().sub(point); const along = v.dot(d); const g = point.clone().addScaledVector(d, along).addScaledVector(back, want * 0.6); return t.distanceTo(g); };
+      const cost = segs ? () => {
+        segs.mesh.skeleton.update();
+        let c = 0;
+        for (const seg of segs.verts) {
+          let m = Infinity;
+          for (const i of seg) { segs.mesh.getVertexPosition(i, _sv).applyMatrix4(segs.mesh.matrixWorld); m = Math.min(m, dist(_sv)); }
+          const e = m - want;
+          c += e < 0 ? -8 * e : e;
+        }
+        return c + 0.5 * wrapGoal();
+      } : () => {
+        const P = [wpos(ch[1]), wpos(ch[2]), wpos(rig.tips[side][f])];
+        P.push(P[0].clone().lerp(P[1], 0.5), P[1].clone().lerp(P[2], 0.5));
+        let c = 0;
+        for (const q of P) { const e = dist(q) - want; c += e < 0 ? -6 * e : e; }
+        return c;
+      };
+      let best = null;
+      for (let a = 0; a <= max[0]; a += 5) {
+        for (let b = 0; b <= max[1]; b += 5) {
+          curls[0] = a; curls[1] = b; curls[2] = Math.min(max[2], b * 0.7);
+          poseFinger(rig, side, f, curls, spread, opp);
+          const c = cost();
+          if (!best || c < best[0]) best = [c, a, b];
+        }
+      }
+      // Refine the tip on its own.
+      curls[0] = best[1]; curls[1] = best[2];
+      let bt = null;
+      for (let t = 0; t <= max[2]; t += 4) {
+        curls[2] = t; poseFinger(rig, side, f, curls, spread, opp);
+        const c = cost();
+        if (!bt || c < bt[0]) bt = [c, t];
+      }
+      curls[2] = bt[1];
+      poseFinger(rig, side, f, curls, spread, opp);
+      continue;
+    }
+    const lead = F[(opts.skip || []).includes('Index') ? 'Middle' : 'Index'];
+    if (thumb && ch.length >= 3 && rig.tips[side][f] && palmN && lead?.[2]) {
+      // A thumb round a handle crosses the far side of it and rests on the
+      // fingers (the middle segment of the index), its pad on them, never
+      // through the handle. Search opposition and the base and middle
+      // bends (the tip follows) for the closest rest.
+      const segs = fingerSkin(rig, side, f);
+      const want = segs ? r + 0.0015 : r + pad;
+      const rest = wpos(lead[2]).addScaledVector(palmN, 0.01);
+      const cost = () => {
+        let c = 0;
+        if (segs) {
+          segs.mesh.skeleton.update();
+          for (const seg of segs.verts.slice(1)) {
+            let m = Infinity;
+            for (const i of seg) { segs.mesh.getVertexPosition(i, _sv).applyMatrix4(segs.mesh.matrixWorld); m = Math.min(m, dist(_sv)); }
+            if (m < want) c += 8 * (want - m);
+          }
+        } else for (const b of [ch[1], ch[2], rig.tips[side][f]]) { const e = dist(wpos(b)) - want; if (e < 0) c -= 6 * e; }
+        return c + wpos(rig.tips[side][f]).distanceTo(rest);
+      };
+      let best = null;
+      const o0 = opts.thumbOpp ?? 55;
+      for (const o of [o0 - 25, o0 - 10, o0 + 5, o0 + 20]) {
+        for (let a = 0; a <= max[0]; a += 5) {
+          for (let b = 0; b <= max[1]; b += 6) {
+            curls[0] = a; curls[1] = b; curls[2] = Math.min(max[2], b * 0.8);
+            poseFinger(rig, side, f, curls, spread, o);
+            const c = cost();
+            if (!best || c < best[0]) best = [c, a, b, o];
+          }
+        }
+      }
+      curls[0] = best[1]; curls[1] = best[2];
+      let bt = null;
+      for (let t = 0; t <= max[2]; t += 5) {
+        curls[2] = t; poseFinger(rig, side, f, curls, spread, best[3]);
+        const c = cost();
+        if (!bt || c < bt[0]) bt = [c, t];
+      }
+      curls[2] = bt[1];
+      poseFinger(rig, side, f, curls, spread, best[3]);
+      continue;
+    }
     for (let i = 0; i < ch.length && i < 3; i++) {
       const next = ch[i + 1] || rig.tips[side][f];
       if (!next) break;
@@ -114,6 +259,7 @@ export function wrapFingers(rig, side, point, dir, r = 0.016, opts = {}) {
 // Named shapes for the hand pose library. [base, middle, tip, spread(, opposition)]
 const S = (T, I, M, R, L) => ({ T, I, M, R, L });
 const fist = [85, 100, 70, 0];
+const FIST_R = globalThis.__fistR ?? 0.007;
 const curled = [90, 105, 75, 0];
 const straight = [0, 0, 0, 0];
 export const HAND_SHAPES = {
@@ -128,8 +274,8 @@ export const HAND_SHAPES = {
   Cupped: S([10, 15, 15, -5, 35], [25, 25, 15, -2], [25, 25, 15, 0], [25, 25, 15, -2], [25, 25, 15, -5]),
   'Karate chop': S([10, 20, 15, -8, 25], [0, 0, 0, -4], straight, [0, 0, 0, -4], [0, 0, 0, -8]),
   // fists and grips
-  Fist: S([20, 40, 50, 0, 60], fist, fist, fist, fist),
-  'Fist (thumb up)': S([0, 0, 0, 10, 10], fist, fist, fist, fist),
+  Fist: { ...S([20, 40, 50, 0, 60], fist, fist, fist, fist), wrap: FIST_R },
+  'Fist (thumb up)': { ...S([0, 0, 0, 10, 10], fist, fist, fist, fist), wrap: FIST_R, thumb: false, after: { T: [0, 0, 0, 10, 10] } },
   'Loose fist': S([10, 25, 30, 0, 45], [60, 70, 45, 0], [62, 72, 46, 0], [65, 74, 48, 0], [68, 76, 50, 0]),
   'Grab (C-shape)': S([10, 15, 15, 5, 55], [35, 40, 25, 3], [38, 42, 26, 0], [40, 44, 27, 3], [42, 46, 28, 6]),
   'Hold a glass': S([10, 15, 20, 5, 60], [45, 35, 20, 2], [48, 38, 22, 0], [52, 40, 24, 2], [58, 44, 26, 4]),

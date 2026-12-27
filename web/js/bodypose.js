@@ -57,6 +57,7 @@ import { LIBRARY } from './library.js';
 
 const D = THREE.MathUtils.degToRad;
 const wpos = (o, v = new THREE.Vector3()) => o.getWorldPosition(v);
+const wquat = (o) => o.getWorldQuaternion(new THREE.Quaternion());
 const SIDES = ['left', 'right'];
 // Component j of item i (InterleavedBufferAttribute has no getComponent in r160).
 const comp = (a, i, j) => (j === 0 ? a.getX(i) : j === 1 ? a.getY(i) : j === 2 ? a.getZ(i) : a.getW(i));
@@ -144,20 +145,46 @@ function bodySamples(root, rig, inv, box, reach, rest = 'seat') {
     const fixed = si ? null : boneOf(o);
     if (!si && !resting.has(fixed)) return;
     for (let i = 0; i < pos.count; i += 2) {
+      let bone = fixed;
       if (si) {
         let best = 0, w = -1;
         for (let j = 0; j < 4; j++) { const x = comp(sw, i, j); if (x > w) { w = x; best = comp(si, i, j); } }
-        if (!resting.has(bones[best])) continue;
+        bone = bones[best];
+        if (!resting.has(bone)) continue;
       }
       o.getVertexPosition(i, v);
       o.localToWorld(v).applyMatrix4(inv);
-      if (near.containsPoint(v)) out.push(v.clone());
+      if (near.containsPoint(v)) { const c = v.clone(); c.bone = bone; out.push(c); }
     }
   });
   return out;
 }
 // Vertical shift that rests the body on the prop: the lowest one with no part
 // sunk in deeper than tol, the feet staying above the floor.
+// Lowest point of a hand (palm and fingers), in the support's frame.
+const HAND_PART = /(Hand|Thumb|Index|Middle|Ring|Little)\d*$/;
+function handLowY(root, rig, side, M) {
+  const inv = M.clone().invert(), v = new THREE.Vector3();
+  let low = null;
+  root.updateMatrixWorld(true);
+  root.traverse((o) => {
+    if (!o.isSkinnedMesh || !o.visible || o.name !== 'body') return;
+    const pos = o.geometry.attributes.position, si = o.geometry.attributes.skinIndex, sw = o.geometry.attributes.skinWeight;
+    const bones = o.skeleton.bones;
+    for (let i = 0; i < pos.count; i++) {
+      let best = 0, w = -1;
+      for (let j = 0; j < 4; j++) { const x = comp(sw, i, j); if (x > w) { w = x; best = comp(si, i, j); } }
+      const n = bones[best].name;
+      if (!n.startsWith(side) || !HAND_PART.test(n)) continue;
+      o.getVertexPosition(i, v);
+      o.localToWorld(v).applyMatrix4(inv);
+      if (low === null || v.y < low) low = v.y;
+    }
+  });
+  return low;
+}
+
+const THIGH_REST = 0.16, THIGH_EDGE = 0.03;
 function settleShift(root, rig, shape, M, low, rest, maxUp = Infinity) {
   const inv = M.clone().invert();
   const top = shape.box.max.y + M.elements[13];
@@ -165,7 +192,14 @@ function settleShift(root, rig, shape, M, low, rest, maxUp = Infinity) {
   const samples = bodySamples(root, rig, inv, shape.box, hi - lo + 0.05, rest);
   if (!samples.length) return 0;
   const p = new THREE.Vector3();
-  const ok = (dy) => samples.every((s) => insideDepth(shape, p.set(s.x, s.y + dy, s.z)) <= 0.004);
+  // The body rests on its buttocks and the backs of the thighs near the hip.
+  // Further out a thigh crosses the seat's front edge, which presses into the
+  // flesh there: letting that edge lift the whole body left the buttocks
+  // hovering over the seat (a leg hanging down steeply, a crossed knee).
+  const hipAt = {};
+  for (const s of samples) if (s.bone && /UpperLeg$/.test(s.bone.name) && !hipAt[s.bone.name]) hipAt[s.bone.name] = wpos(s.bone).applyMatrix4(inv);
+  const tol = samples.map((s) => (s.bone && hipAt[s.bone.name] && s.distanceTo(hipAt[s.bone.name]) > THIGH_REST ? THIGH_EDGE : 0.004));
+  const ok = (dy) => samples.every((s, i) => insideDepth(shape, p.set(s.x, s.y + dy, s.z)) <= tol[i]);
   // The first clear height going up (rising further can run the thighs into a
   // backrest, so the search must not jump to a higher clear band).
   if (ok(lo)) return lo;
@@ -548,7 +582,7 @@ export function applyBodyPose(rig, p, { root = null } = {}) {
       for (const [eff, t] of tops) {
         if (!rig.map[eff]) continue;
         const local = topC.clone().add(new THREE.Vector3(...(t.off || [0, 0, 0])));
-        solveIk(eff, t, local.applyMatrix4(M));
+        solveIk(eff, t, local.clone().applyMatrix4(M));
         // A hand put on a prop lies palm down on it (palm: false keeps its turn).
         const side = eff.startsWith('left') ? 'left' : 'right';
         if (/Hand$/.test(eff) && t.palm !== false && rig.palmN?.[side]) {
@@ -557,6 +591,20 @@ export function applyBodyPose(rig, p, { root = null } = {}) {
         }
         // A foot put on a step stays level.
         if (/Foot$/.test(eff) && (p.feet || 'flat') === 'flat') rig.setWorldQuat(rig.map[eff], yaw.clone().multiply(rig.rest[eff].wq));
+        // The palm and fingers rest on the top, not in it: how deep they go
+        // depends on the hand's size and shape, so measure and lift.
+        if (/Hand$/.test(eff) && root) {
+          for (let k = 0; k < 3; k++) {
+            const low = handLowY(root, rig, side, M);
+            if (low === null) break;
+            const dy = b.max.y + 0.003 - low;
+            if (Math.abs(dy) < 0.002) break;
+            const q = wquat(rig.map[eff]);
+            local.y += dy;
+            solveIk(eff, t, local.clone().applyMatrix4(M));
+            rig.setWorldQuat(rig.map[eff], q);
+          }
+        }
       }
     }
   }

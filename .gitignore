@@ -1,0 +1,29 @@
+
+#python cache
+__pycache__/
+*.py[cod]
+*$py.class
+
+#enviroments
+.venv/
+venv/
+env/
+ENV/
+
+# IDEs and editors
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+
+#logs and temp files
+*.log
+*.tmp
+*.bak
+*.temp
+
+#secrets
+.env
+.env.*
+*.key

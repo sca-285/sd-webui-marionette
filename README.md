@@ -38,6 +38,8 @@ Press `/` to search for any setting by name. `H` hides the control rings and `Sh
 2. The WebUI prompt is the shared scene: it leads every character's prompt and fills the background.
 3. Click **Generate**. The editor sends a region map of the figures as the shot camera sees them; the *Marionette Cast* accordion holds the settings.
 
+<img src="docs/cast.webp" width="640" alt="The Marionette Cast accordion">
+
 How it works, on Forge Neo and reForge (SDXL / SD 1.5 UNets): the character prompts are blended per region in every cross-attention layer (one UNet pass per step), and a character's LoRAs are not merged into the model: each LoRA layer adds its output only inside that character's mask (or only in that character's attention group), its text-encoder part only to that character's prompt. From *Characters apart until* on, the characters fade towards the shared prompt so the last steps make one coherent image.
 
 ## Notes

@@ -371,3 +371,142 @@ export function fitPerson(rig, person, camera, imgW, imgH) {
 export function screenOrder(points2d) {
   return points2d.map((x, i) => [x, i]).sort((a, b) => a[0] - b[0]).map(([, i]) => i);
 }
+
+// ------------------------------------------------------------------ 3D bodies
+// SAM 3D Body (the extension's "sam3d" engine) answers with each person's 70
+// MHR keypoints in the photo's camera space (OpenCV axes, metres). The rig is
+// posed from them directly: no depth guessing, no front / back flips.
+
+const FINGER_MHR = { Thumb: 'thumb', Index: 'index', Middle: 'middle', Ring: 'ring', Little: 'pinky' };
+
+// Rotation that takes the frame built from (a, b) at rest to the one at the
+// target: a is the main direction, b only settles the roll about it.
+function frameQuat(a, b) {
+  const x = a.clone().normalize();
+  const z = b.clone().addScaledVector(x, -b.dot(x));
+  if (z.lengthSq() < 1e-10) return null;
+  z.normalize();
+  const y = z.clone().cross(x);
+  return new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, y, z));
+}
+function frameDelta(restA, restB, A, B) {
+  const r = frameQuat(restA, restB), t = frameQuat(A, B);
+  return r && t ? t.multiply(r.invert()) : null;
+}
+
+/**
+ * Pose `rig` from one SAM 3D Body person: { names, keypoints3d, focal }.
+ * camera: the shot camera, looking through the photo. Returns the distance.
+ */
+export function fitPerson3D(rig, person, camera) {
+  const idx = Object.fromEntries(person.names.map((n, i) => [n, i]));
+  const raw = (n) => { const q = person.keypoints3d[idx[n]]; return q ? new THREE.Vector3(q[0], -q[1], -q[2]) : null; };
+  const m = rig.map, mk = rig.markers;
+
+  rig.resetAll();
+  rig.root.updateMatrixWorld(true);
+  const rest = {};
+  for (const k of rig.order) rest[k] = m[k].getWorldQuaternion(new THREE.Quaternion());
+  const R = (o) => (o ? wpos(o) : null);
+  const midR = (a, b) => a.clone().add(b).multiplyScalar(0.5);
+
+  // Size: the model's body is its own; scaling every point about the camera
+  // keeps the picture and gives the rig's proportions.
+  const pairs = [
+    ['left-shoulder', 'left-elbow', m.leftUpperArm, m.leftLowerArm], ['right-shoulder', 'right-elbow', m.rightUpperArm, m.rightLowerArm],
+    ['left-elbow', 'left-wrist', m.leftLowerArm, m.leftHand], ['right-elbow', 'right-wrist', m.rightLowerArm, m.rightHand],
+    ['left-hip', 'left-knee', m.leftUpperLeg, m.leftLowerLeg], ['right-hip', 'right-knee', m.rightUpperLeg, m.rightLowerLeg],
+    ['left-knee', 'left-ankle', m.leftLowerLeg, m.leftFoot], ['right-knee', 'right-ankle', m.rightLowerLeg, m.rightFoot],
+  ];
+  const ratios = [];
+  for (const [a, b, oa, ob] of pairs) {
+    const pa = raw(a), pb = raw(b);
+    if (pa && pb && oa && ob) ratios.push(wpos(oa).distanceTo(wpos(ob)) / Math.max(1e-6, pa.distanceTo(pb)));
+  }
+  const hipL0 = raw('left-hip'), hipR0 = raw('right-hip'), shL0 = raw('left-shoulder'), shR0 = raw('right-shoulder');
+  if (!hipL0 || !hipR0 || !shL0 || !shR0) throw new Error('SAM 3D Body gave no hips or shoulders');
+  const restHipL = R(m.leftUpperLeg), restHipR = R(m.rightUpperLeg), restShL = R(m.leftUpperArm), restShR = R(m.rightUpperArm);
+  ratios.push(midR(restShL, restShR).distanceTo(midR(restHipL, restHipR)) / Math.max(1e-6, midR(shL0, shR0).distanceTo(midR(hipL0, hipR0))));
+  ratios.sort((x, y) => x - y);
+  const s = ratios[ratios.length >> 1];
+
+  camera.updateMatrixWorld(true);
+  const P = (n) => { const v = raw(n); return v ? v.multiplyScalar(s).applyMatrix4(camera.matrixWorld) : null; };
+
+  // Torso: the pelvis turns with the hips, the chest with the shoulders, the
+  // spine in between.
+  const hipL = P('left-hip'), hipR = P('right-hip'), shL = P('left-shoulder'), shR = P('right-shoulder');
+  const neckP = P('neck') || midR(shL, shR);
+  const hipMid = midR(hipL, hipR);
+  const restNeck = R(m.neck) || midR(restShL, restShR);
+  const restHipMid = midR(restHipL, restHipR);
+  const upT = neckP.clone().sub(hipMid), upR = restNeck.clone().sub(restHipMid);
+  const dHip = frameDelta(upR, restHipL.clone().sub(restHipR), upT, hipL.clone().sub(hipR)) || new THREE.Quaternion();
+  const dChest = frameDelta(upR, restShL.clone().sub(restShR), upT, shL.clone().sub(shR)) || dHip;
+  rig.setWorldQuat(m.hips, dHip.clone().multiply(rest.hips));
+  const spines = rig.order.filter((k) => /^spine\d+$/.test(k));
+  spines.forEach((k, i) => rig.setWorldQuat(m[k], dHip.clone().slerp(dChest, (i + 1) / spines.length).multiply(rest[k])));
+  rig.root.updateMatrixWorld(true);
+  // The hips bone goes where the detected hip joints are.
+  const shift = hipMid.clone().sub(midR(wpos(m.leftUpperLeg), wpos(m.rightUpperLeg)));
+  m.hips.parent.updateWorldMatrix(true, false);
+  m.hips.position.copy(m.hips.parent.worldToLocal(wpos(m.hips).add(shift)));
+  rig.root.updateMatrixWorld(true);
+
+  // Head: ears across, nose forward. The neck takes part of the turn.
+  const eL = P('left-ear') || P('left-eye'), eR = P('right-ear') || P('right-eye'), nose = P('nose');
+  const rL = R(mk.leftEar || mk.leftEye), rR = R(mk.rightEar || mk.rightEye), rN = R(mk.nose);
+  if (m.head && eL && eR && nose && rL && rR && rN) {
+    const dHead = frameDelta(rL.clone().sub(rR), rN.clone().sub(midR(rL, rR)), eL.clone().sub(eR), nose.clone().sub(midR(eL, eR)));
+    // Measured on the head as the chest left it: dHead turns it from there.
+    if (dHead) {
+      const target = dHead.clone().multiply(m.head.getWorldQuaternion(new THREE.Quaternion()));
+      if (m.neck) rig.rotateWorld(m.neck, new THREE.Quaternion().slerp(dHead, 0.4));
+      rig.setWorldQuat(m.head, target);
+    }
+  }
+
+  const aimAt = (key, child, target) => {
+    if (!m[key] || !child || !target) return;
+    rig.aim(key, child, target.clone().sub(wpos(m[key])));
+  };
+  for (const side of ['left', 'right']) {
+    // Arms: collarbone towards the shoulder joint, then the upper arm and
+    // forearm, the elbow's bend turned into its hinge.
+    const sh = side === 'left' ? shL : shR;
+    if (m[side + 'Shoulder']) aimAt(side + 'Shoulder', m[side + 'UpperArm'], sh);
+    aimAt(side + 'UpperArm', m[side + 'LowerArm'], P(side + '-elbow'));
+    aimAt(side + 'LowerArm', m[side + 'Hand'], P(side + '-wrist'));
+    rig.alignHinge?.(side + 'LowerArm');
+    // Hand: wrist to the middle knuckle, across from little to index knuckle.
+    const F = rig.fingers?.[side] || {};
+    const W = P(side + '-wrist'), kM = P(`${side}-middle-third-joint`), kI = P(`${side}-index-third-joint`), kL = P(`${side}-pinky-third-joint`);
+    if (m[side + 'Hand'] && W && kM && kI && kL && F.Middle?.[0] && F.Index?.[0] && F.Little?.[0]) {
+      const rW = wpos(m[side + 'Hand']);
+      const d = frameDelta(wpos(F.Middle[0]).sub(rW), wpos(F.Index[0]).sub(wpos(F.Little[0])), kM.clone().sub(W), kI.clone().sub(kL));
+      // Both frames are measured on the hand as it is now, so d turns it.
+      if (d) rig.rotateWorld(m[side + 'Hand'], d);
+    }
+    // Fingers: every segment along its own two joints.
+    for (const [f, n] of Object.entries(FINGER_MHR)) {
+      const ch = F[f];
+      if (!ch) continue;
+      const pts = ['third-joint', 'second-joint', 'first-joint', 'tip'].map((j) => P(`${side}-${n}-${j}`));
+      ch.forEach((b, i) => {
+        const key = `${side}${f}${i}`;
+        const child = ch[i + 1] || rig.tips?.[side]?.[f];
+        if (!m[key] || !child || !pts[i] || !pts[i + 1]) return;
+        rig.aim(key, child, pts[i + 1].clone().sub(pts[i]));
+      });
+    }
+    // Legs and feet.
+    aimAt(side + 'UpperLeg', m[side + 'LowerLeg'], P(side + '-knee'));
+    aimAt(side + 'LowerLeg', m[side + 'Foot'], P(side + '-ankle'));
+    rig.alignHinge?.(side + 'LowerLeg');
+    const toes = P(side + '-big-toe-tip') && P(side + '-small-toe-tip') ? midR(P(side + '-big-toe-tip'), P(side + '-small-toe-tip')) : null;
+    const footChild = rig.childOf(side + 'Foot');
+    if (m[side + 'Foot'] && footChild && toes) aimAt(side + 'Foot', footChild, toes);
+  }
+  rig.root.updateMatrixWorld(true);
+  return wpos(m.hips).distanceTo(camera.position);
+}

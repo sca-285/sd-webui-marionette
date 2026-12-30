@@ -6,7 +6,7 @@ import { POSE_PRESETS, HAND_PRESETS, WING_PRESETS, SIDES, Rig } from './rig.js';
 import { Character, buildModel, disposeRoot, characterMeshes, REGION_COLORS, loadAnimationSource } from './characters.js';
 import { Outliner } from './outliner.js';
 import { SEG_NAMES, segColor, defaultSegClass } from './seg.js';
-import { parseOpenPose, fitPerson } from './posefit.js';
+import { parseOpenPose, fitPerson, fitPerson3D } from './posefit.js';
 import { PassRenderer, projectKeypoints, drawOpenPose } from './passes.js';
 import * as Cam from './camera.js';
 import { theme } from './theme.js';
@@ -3874,7 +3874,55 @@ function setOutputSize(w, h) {
   layout();
 }
 
+// SAM 3D Body: one 3D body per person, posed straight from its keypoints.
+async function importPose3D(pose3d) {
+  const W = pose3d.canvas_width, H = pose3d.canvas_height;
+  const people = pose3d.people || [];
+  if (!people.length) return toast('No person found', true);
+  if ($('matchImgSize').checked) setOutputSize(W, H);
+  setLookThrough(true);
+  Cam.setCrop(camera, null);
+  // The model's lens, so the posed body lands on the photo.
+  if (people[0].fov) {
+    camera.fov = people[0].fov;
+    settings.shot.lens = 0;
+    $('shotLens').value = '0';
+    saveSettings();
+  }
+  camera.updateProjectionMatrix();
+  syncFovUI();
+  applyRoll();
+  let chars = characters.filter((c) => c.visible && c.rig);
+  while (chars.length < people.length) {
+    const c = await addCharacter({ kind: 'mannequin', opts: { ...(activeChar?.spec?.opts || bodyOpts) } }, { activate: false });
+    if (!c) break;
+    chars = characters.filter((x) => x.visible && x.rig);
+  }
+  const screenX = (c) => c.rig.map.hips.getWorldPosition(new THREE.Vector3()).project(camera).x;
+  const pelvisX = (p) => { const i = p.names.indexOf('left-hip'), j = p.names.indexOf('right-hip'); const a = p.keypoints3d[i], b = p.keypoints3d[j]; return (a[0] / a[2] + b[0] / b[2]) / 2; };
+  const sorted = people.slice().sort((a, b) => pelvisX(a) - pelvisX(b));
+  chars = chars.slice().sort((a, b) => screenX(a) - screenX(b)).slice(0, sorted.length);
+  const failed = [];
+  sorted.forEach((p, i) => {
+    const c = chars[i];
+    if (!c) return;
+    undoStack.push({ id: c.id, pose: c.rig.getPose() });
+    try { fitPerson3D(c.rig, p, camera); c.rig.clampLimits(); } catch (e) { failed.push(e.message); }
+  });
+  redoStack.length = 0;
+  if (chars[0] && chars[0] !== activeChar) setActiveCharacter(chars[0]);
+  poseChanged();
+  afterCameraMove();
+  toast(failed.length ? 'Some people could not be fitted: ' + failed[0] : `Posed ${sorted.length} character(s) in 3D (SAM 3D Body)`, failed.length > 0);
+}
+
 async function importPose(json) {
+  if (json?.pose3d) {
+    if (json.warning) toast(json.warning, true);
+    return importPose3D(json.pose3d);
+  }
+  if (json?.warning) toast(json.warning, true);
+  if (json?.pose !== undefined && json?.detector) json = json.pose;
   let parsed;
   try { parsed = parseOpenPose(json); } catch (e) { return toast(e.message, true); }
   if (!parsed.people.length) return toast('No person found', true);
@@ -3957,10 +4005,11 @@ async function detectPose(dataURL) {
   try {
     const res = await fetch(serverUrl('../rigged-pose-api/detect'), {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ image: dataURL, hands: true, face: true }),
+      body: JSON.stringify({ image: dataURL, hands: true, face: true, engine: $('poseEngine').value }),
     });
     const j = await res.json().catch(() => ({}));
-    if (res.ok && j.ok && j.pose) return j.pose;
+    // The whole answer: a 3D body (pose3d) or the OpenPose JSON, maybe a warning.
+    if (res.ok && j.ok && (j.pose3d || j.pose)) return j;
     errors.push(j.error ? `extension: ${j.error}` : `extension endpoint answered ${res.status}`);
   } catch (e) {
     errors.push('extension: ' + e.message);
@@ -3982,6 +4031,19 @@ async function detectPose(dataURL) {
   }
   throw new Error(errors.join(' · '));
 }
+// Engines the WebUI offers: SAM 3D Body only where the WebUI ships it and its
+// model is installed; DWPose / OpenPose always.
+$('poseEngine').value = settings.poseEngine === 'sam3d' ? 'sam3d' : 'dwpose';
+$('poseEngine').addEventListener('change', () => { settings.poseEngine = $('poseEngine').value; saveSettings(); });
+fetch(serverUrl('../rigged-pose-api/engines')).then((r) => (r.ok ? r.json() : null)).catch(() => null).then((j) => {
+  const opt = $('poseEngine').querySelector('option[value="sam3d"]');
+  const sam = j?.sam3d;
+  if (sam?.available) { opt.disabled = false; opt.title = 'Model: ' + sam.models[0]; return; }
+  opt.disabled = true;
+  opt.title = sam?.reason || 'Not available in this WebUI';
+  opt.textContent = 'SAM 3D Body (not available)';
+  if ($('poseEngine').value === 'sam3d') $('poseEngine').value = 'dwpose';
+});
 $('detectImg').addEventListener('change', async (e) => {
   const f = e.target.files[0];
   e.target.value = '';

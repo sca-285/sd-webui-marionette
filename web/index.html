@@ -222,6 +222,8 @@
         <label class="btn" title="Detect people in a photo or render (uses the WebUI's ControlNet DWPose / OpenPose)">Detect from image<input id="detectImg" type="file" accept="image/*"></label>
         <label class="btn" title="OpenPose JSON from ControlNet's editor / preview or any OpenPose tool">OpenPose JSON<input id="importJSON" type="file" accept=".json"></label>
       </div>
+      <label title="DWPose finds 2D points and Marionette guesses their depth. SAM 3D Body (reForge, model in models/detection) rebuilds the whole body and hands in 3D from the photo.">Engine
+        <select id="poseEngine"><option value="dwpose">DWPose (2D, guessed depth)</option><option value="sam3d">SAM 3D Body (3D)</option></select></label>
       <label class="check"><input id="matchImgSize" type="checkbox" checked> Match output size to the image</label>
       <div class="row">
         <label class="check"><input id="keepDetectRef" type="checkbox" checked> Keep the photo as a see-through reference</label>

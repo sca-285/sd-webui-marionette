@@ -177,6 +177,30 @@ def detect_pose(data):
     arr = np.array(img)
     hands, face = bool(data.get("hands", True)), bool(data.get("face", True))
     errors = []
+    if data.get("engine") == "sam3d":
+        # SAM 3D Body: DWPose first only to find each person's box, then the
+        # 3D body. Any failure falls back to the DWPose answer.
+        res = _detect_2d(arr, hands, face, errors)
+        try:
+            from lib_marionette_sam3d import boxes_from_openpose, detect as sam3d_detect
+            boxes = boxes_from_openpose(res.get("pose"), arr.shape[1], arr.shape[0]) if res.get("ok") else None
+            with _det_lock:
+                pose3d = sam3d_detect(arr, boxes, hands, data.get("sam3d_model"))
+            if pose3d["people"]:
+                out = dict(res) if res.get("ok") else {"ok": True, "pose": None}
+                out.update(detector="sam3d_body", pose3d=pose3d)
+                return out
+            errors.append("sam3d_body: no person found")
+        except Exception as e:
+            errors.append(f"sam3d_body: {e}")
+        if res.get("ok"):
+            res["warning"] = "SAM 3D Body failed, used " + res.get("detector", "DWPose") + ": " + errors[-1]
+            return res
+        return {"ok": False, "error": "; ".join(errors)}
+    return _detect_2d(arr, hands, face, errors)
+
+
+def _detect_2d(arr, hands, face, errors):
     with _det_lock:
         for name, fn in (("dwpose", lambda: _detect_annotator(arr, True, hands, face)),
                          ("openpose", lambda: _detect_annotator(arr, False, hands, face)),
@@ -199,6 +223,15 @@ def on_app_started(_demo, app):
     @app.get("/rigged-pose-api/models")
     def _models():
         return JSONResponse(list_models())
+
+    @app.get("/rigged-pose-api/engines")
+    def _engines():
+        try:
+            from lib_marionette_sam3d import status
+            sam3d = status()
+        except Exception as e:
+            sam3d = {"available": False, "models": [], "reason": str(e)}
+        return JSONResponse({"dwpose": {"available": True}, "sam3d": sam3d})
 
     @app.post("/rigged-pose-api/detect")
     def _detect(payload: dict):
